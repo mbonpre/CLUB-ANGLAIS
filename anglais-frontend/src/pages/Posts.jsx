@@ -562,7 +562,7 @@ export default function Posts({ activeTab, isAuthenticated, onRequestLogin }) {
                   <label className="flex items-center justify-between text-sm font-medium text-slate-700 mb-1.5">
                     <span className="flex items-center gap-1.5">
                       <ImagePlus size={16} className="text-red-600" />
-                      Photos / Médias (plusieurs photos autorisées)
+                      Photos / Médias 
                     </span>
                     {mediaItems.length > 0 && (
                       <span className="text-xs text-slate-500">{mediaItems.length} sélectionné(s)</span>
