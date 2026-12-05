@@ -27,6 +27,8 @@ const SECTIONS = [
   { value: 'drama', label: 'Théâtre' },
 ];
 
+const PREVIEW_MEMBERS_COUNT = 5;
+
 const toIsoDeadline = (localDatetimeValue) => {
   if (!localDatetimeValue) return null;
   const parsed = new Date(localDatetimeValue);
@@ -129,6 +131,7 @@ export default function AdminPanel() {
 
   const [members, setMembers] = useState([]);
   const [memberSearch, setMemberSearch] = useState('');
+  const [showAllMembers, setShowAllMembers] = useState(false);
   const [currentUser, setCurrentUser] = useState(null);
   const [promotingId, setPromotingId] = useState(null);
   const [loadingMembers, setLoadingMembers] = useState(true);
@@ -397,6 +400,10 @@ export default function AdminPanel() {
     m.full_name.toLowerCase().includes(memberSearch.toLowerCase()) || m.email.toLowerCase().includes(memberSearch.toLowerCase())
   );
 
+  const visibleMembers = memberSearch.trim() || showAllMembers
+    ? filteredMembers
+    : filteredMembers.slice(0, PREVIEW_MEMBERS_COUNT);
+
   useEffect(() => {
     if (tab === 'stats') fetchStats();
   }, [tab]);
@@ -563,8 +570,6 @@ export default function AdminPanel() {
 
   const activePoint =
     hoveredPointIdx !== null ? curveCoords[hoveredPointIdx] : curveCoords[curveCoords.length - 1];
-
-  const totalMembersCount = levelStats?.total_members ?? members.length;
 
   return (
     <div className="space-y-4 sm:space-y-6">
@@ -763,106 +768,155 @@ export default function AdminPanel() {
           </div>
 
           <div className="bg-white rounded-lg shadow-sm border border-slate-200 p-4 sm:p-5">
-            <h2 className="font-bold text-slate-900 mb-3">Membres ({filteredMembers.length}/{members.length})</h2>
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+              <h2 className="font-bold text-slate-900">
+                Membres ({filteredMembers.length}/{members.length})
+              </h2>
+              {!memberSearch.trim() && filteredMembers.length > PREVIEW_MEMBERS_COUNT && (
+                <button
+                  type="button"
+                  onClick={() => setShowAllMembers((prev) => !prev)}
+                  className="text-xs font-bold text-blue-900 hover:text-blue-700 bg-blue-50 hover:bg-blue-100 px-3 py-1.5 rounded-lg transition"
+                >
+                  {showAllMembers
+                    ? 'Réduire la liste'
+                    : `Voir toute la liste (${filteredMembers.length})`}
+                </button>
+              )}
+            </div>
+
             <input
-              type="text" value={memberSearch} onChange={(e) => setMemberSearch(e.target.value)}
+              type="text"
+              value={memberSearch}
+              onChange={(e) => {
+                setMemberSearch(e.target.value);
+                if (e.target.value.trim()) {
+                  setShowAllMembers(true);
+                }
+              }}
               placeholder="Rechercher un membre par nom ou email..."
               className="w-full mb-3 p-2 border border-slate-200 rounded text-sm focus:outline-none focus:ring-2 focus:ring-red-500"
             />
+
             {loadingMembers ? (
               <p className="text-sm text-slate-500">Chargement...</p>
+            ) : filteredMembers.length === 0 ? (
+              <p className="text-sm text-slate-400 italic">Aucun membre trouvé.</p>
             ) : (
-              <div className="overflow-x-auto -mx-4 sm:mx-0 px-4 sm:px-0">
-                <table className="w-full text-sm min-w-[720px] sm:min-w-0">
-                  <thead>
-                    <tr className="text-left text-xs uppercase text-slate-400 border-b border-slate-100">
-                      <th className="pb-2">Nom</th><th className="pb-2">Email</th><th className="pb-2">Rôle</th><th className="pb-2">Section</th><th className="pb-2">Niveau</th><th className="pb-2">Statut</th><th className="pb-2">Supprimer</th>
-                      {currentUser?.is_super_admin && <th className="pb-2">Admin</th>}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {filteredMembers.map(m => (
-                      <tr key={m.id} className="border-b border-slate-50">
-                        <td className="py-2 font-medium text-slate-800">{m.full_name}</td>
-                        <td className="py-2 text-slate-500">{m.email}</td>
-                        <td className="py-2 text-slate-500">{m.role}</td>
-                        <td className="py-2 text-xs">
-                          {currentUser?.is_super_admin ? (
-                            <select
-                              value={m.section || ''}
-                              onChange={(e) => handleSectionChange(m.id, e.target.value, m.full_name)}
-                              className="border border-slate-200 rounded px-2 py-1 text-xs bg-white focus:outline-none"
-                            >
-                              {SECTIONS.map(s => <option key={s.value} value={s.value}>{s.label}</option>)}
-                            </select>
-                          ) : (
-                            SECTIONS.find(s => s.value === m.section)?.label || '—'
-                          )}
-                        </td>
-                        <td className="py-2">
-                          <select
-                            value={m.english_level || 'A1'}
-                            disabled={editingLevelId === m.id}
-                            onChange={(e) => handleLevelChange(m.id, e.target.value, m.full_name)}
-                            className="border border-slate-200 rounded px-2 py-1 text-xs bg-white focus:outline-none disabled:opacity-50"
-                          >
-                            {CEFR_LEVELS.map(lvl => <option key={lvl} value={lvl}>{lvl}</option>)}
-                          </select>
-                        </td>
-                        <td className="py-2">
-                          <button
-                            onClick={() => handleBanToggle(m)}
-                            disabled={banningId === m.id || m.role === 'ADMIN'}
-                            title={m.role === 'ADMIN' ? "Impossible de bannir un Admin" : ''}
-                            className={`text-xs font-bold px-3 py-1 rounded-full transition disabled:opacity-40 ${
-                              m.is_active === false ? 'bg-slate-200 text-slate-600 hover:bg-slate-300' : 'bg-red-50 text-red-600 border border-red-200 hover:bg-red-100'
-                            }`}
-                          >
-                            {banningId === m.id ? '...' : (m.is_active === false ? 'Réactiver' : 'Bannir')}
-                          </button>
-                        </td>
-                        <td className="py-2">
-                          <button
-                            onClick={() => handleDeleteUser(m)}
-                            disabled={deletingId === m.id || m.role === 'ADMIN'}
-                            title={m.role === 'ADMIN' ? "Impossible de supprimer un Admin" : ''}
-                            className="text-xs font-bold px-3 py-1 rounded-full bg-red-600 text-white hover:bg-red-700 disabled:opacity-40 transition"
-                          >
-                            {deletingId === m.id ? '...' : 'Supprimer'}
-                          </button>
-                        </td>
-                        {currentUser?.is_super_admin && (
-                          <td className="py-2">
-                            {m.role === 'ADMIN' ? (
-                              <span className="text-[10px] text-slate-400">Déjà Admin ({SECTIONS.find(s => s.value === m.section)?.label || '—'})</span>
+              <>
+                <div className="overflow-x-auto -mx-4 sm:mx-0 px-4 sm:px-0">
+                  <table className="w-full text-sm min-w-[720px] sm:min-w-0">
+                    <thead>
+                      <tr className="text-left text-xs uppercase text-slate-400 border-b border-slate-100">
+                        <th className="pb-2">Nom</th>
+                        <th className="pb-2">Email</th>
+                        <th className="pb-2">Rôle</th>
+                        <th className="pb-2">Section</th>
+                        <th className="pb-2">Niveau</th>
+                        <th className="pb-2">Statut</th>
+                        <th className="pb-2">Supprimer</th>
+                        {currentUser?.is_super_admin && <th className="pb-2">Admin</th>}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {visibleMembers.map((m) => (
+                        <tr key={m.id} className="border-b border-slate-50">
+                          <td className="py-2 font-medium text-slate-800">{m.full_name}</td>
+                          <td className="py-2 text-slate-500">{m.email}</td>
+                          <td className="py-2 text-slate-500">{m.role}</td>
+                          <td className="py-2 text-xs">
+                            {currentUser?.is_super_admin ? (
+                              <select
+                                value={m.section || ''}
+                                onChange={(e) => handleSectionChange(m.id, e.target.value, m.full_name)}
+                                className="border border-slate-200 rounded px-2 py-1 text-xs bg-white focus:outline-none"
+                              >
+                                {SECTIONS.map(s => <option key={s.value} value={s.value}>{s.label}</option>)}
+                              </select>
                             ) : (
-                              <div className="flex items-center gap-1">
-                                <select
-                                  value={m._section || 'debate'}
-                                  onChange={(e) => {
-                                    const val = e.target.value;
-                                    setMembers(prev => prev.map(item => item.id === m.id ? { ...item, _section: val } : item));
-                                  }}
-                                  className="border border-slate-200 rounded px-1.5 py-1 text-xs bg-white"
-                                >
-                                  {SECTIONS.map(s => <option key={s.value} value={s.value}>{s.label}</option>)}
-                                </select>
-                                <button
-                                  onClick={() => handlePromoteAdmin(m)}
-                                  disabled={promotingId === m.id}
-                                  className="text-xs font-bold bg-slate-900 hover:bg-slate-800 text-white px-2.5 py-1 rounded transition disabled:opacity-50"
-                                >
-                                  {promotingId === m.id ? '...' : 'Promouvoir'}
-                                </button>
-                              </div>
+                              SECTIONS.find(s => s.value === m.section)?.label || '—'
                             )}
                           </td>
-                        )}
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+                          <td className="py-2">
+                            <select
+                              value={m.english_level || 'A1'}
+                              disabled={editingLevelId === m.id}
+                              onChange={(e) => handleLevelChange(m.id, e.target.value, m.full_name)}
+                              className="border border-slate-200 rounded px-2 py-1 text-xs bg-white focus:outline-none disabled:opacity-50"
+                            >
+                              {CEFR_LEVELS.map(lvl => <option key={lvl} value={lvl}>{lvl}</option>)}
+                            </select>
+                          </td>
+                          <td className="py-2">
+                            <button
+                              onClick={() => handleBanToggle(m)}
+                              disabled={banningId === m.id || m.role === 'ADMIN'}
+                              title={m.role === 'ADMIN' ? "Impossible de bannir un Admin" : ''}
+                              className={`text-xs font-bold px-3 py-1 rounded-full transition disabled:opacity-40 ${
+                                m.is_active === false ? 'bg-slate-200 text-slate-600 hover:bg-slate-300' : 'bg-red-50 text-red-600 border border-red-200 hover:bg-red-100'
+                              }`}
+                            >
+                              {banningId === m.id ? '...' : (m.is_active === false ? 'Réactiver' : 'Bannir')}
+                            </button>
+                          </td>
+                          <td className="py-2">
+                            <button
+                              onClick={() => handleDeleteUser(m)}
+                              disabled={deletingId === m.id || m.role === 'ADMIN'}
+                              title={m.role === 'ADMIN' ? "Impossible de supprimer un Admin" : ''}
+                              className="text-xs font-bold px-3 py-1 rounded-full bg-red-600 text-white hover:bg-red-700 disabled:opacity-40 transition"
+                            >
+                              {deletingId === m.id ? '...' : 'Supprimer'}
+                            </button>
+                          </td>
+                          {currentUser?.is_super_admin && (
+                            <td className="py-2">
+                              {m.role === 'ADMIN' ? (
+                                <span className="text-[10px] text-slate-400">Déjà Admin ({SECTIONS.find(s => s.value === m.section)?.label || '—'})</span>
+                              ) : (
+                                <div className="flex items-center gap-1">
+                                  <select
+                                    value={m._section || 'debate'}
+                                    onChange={(e) => {
+                                      const val = e.target.value;
+                                      setMembers(prev => prev.map(item => item.id === m.id ? { ...item, _section: val } : item));
+                                    }}
+                                    className="border border-slate-200 rounded px-1.5 py-1 text-xs bg-white"
+                                  >
+                                    {SECTIONS.map(s => <option key={s.value} value={s.value}>{s.label}</option>)}
+                                  </select>
+                                  <button
+                                    onClick={() => handlePromoteAdmin(m)}
+                                    disabled={promotingId === m.id}
+                                    className="text-xs font-bold bg-slate-900 hover:bg-slate-800 text-white px-2.5 py-1 rounded transition disabled:opacity-50"
+                                  >
+                                    {promotingId === m.id ? '...' : 'Promouvoir'}
+                                  </button>
+                                </div>
+                              )}
+                            </td>
+                          )}
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+
+                {!memberSearch.trim() && filteredMembers.length > PREVIEW_MEMBERS_COUNT && (
+                  <div className="mt-3 pt-2 border-t border-slate-100 flex items-center justify-between text-xs text-slate-500">
+                    <span>
+                      Affichage de {visibleMembers.length} sur {filteredMembers.length} membres
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setShowAllMembers((prev) => !prev)}
+                      className="font-bold text-red-600 hover:text-red-700 transition"
+                    >
+                      {showAllMembers ? 'Réduire la liste' : 'Voir toute la liste'}
+                    </button>
+                  </div>
+                )}
+              </>
             )}
           </div>
 
