@@ -3,12 +3,14 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
 from app.database import get_db
-from app.models.user import User, UserRole
 from app.models.level_history import LevelHistory
 from app.models.room import Room, RoomMessage
+from app.models.user import User, UserRole
 from app.services.auth_utils import get_current_user
 
 router = APIRouter(prefix="/stats", tags=["Statistiques"])
+
+LEVEL_ORDER = ["A1", "A2", "B1", "B2", "C1", "C2"]
 
 
 def _require_admin_or_cm(current_user: User):
@@ -17,9 +19,6 @@ def _require_admin_or_cm(current_user: User):
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Réservé aux Admins et Community Managers.",
         )
-
-
-LEVEL_ORDER = ["A1", "A2", "B1", "B2", "C1", "C2"]
 
 
 @router.get("/level-distribution")
@@ -39,7 +38,11 @@ def level_distribution(
     return {
         "total_members": total,
         "distribution": [
-            {"level": lvl, "count": counts[lvl], "percentage": round((counts[lvl] / total) * 100, 1) if total else 0}
+            {
+                "level": lvl,
+                "count": counts[lvl],
+                "percentage": round((counts[lvl] / total) * 100, 1) if total else 0,
+            }
             for lvl in LEVEL_ORDER
         ],
     }
@@ -70,31 +73,57 @@ def average_progress(
 ):
     _require_admin_or_cm(current_user)
 
-    history = db.query(LevelHistory).order_by(LevelHistory.user_id, LevelHistory.changed_at).all()
+    history = (
+        db.query(LevelHistory)
+        .order_by(LevelHistory.changed_at.asc(), LevelHistory.id.asc())
+        .all()
+    )
 
     by_user = {}
     for h in history:
         by_user.setdefault(h.user_id, []).append(h)
 
     durations_days = []
-    for user_id, events in by_user.items():
+    for _user_id, events in by_user.items():
         prev_time = None
         for ev in events:
-            if prev_time is not None and ev.previous_level in LEVEL_ORDER and ev.new_level in LEVEL_ORDER:
+            if (
+                prev_time is not None
+                and ev.changed_at is not None
+                and ev.previous_level in LEVEL_ORDER
+                and ev.new_level in LEVEL_ORDER
+            ):
                 if LEVEL_ORDER.index(ev.new_level) > LEVEL_ORDER.index(ev.previous_level):
                     delta_days = (ev.changed_at - prev_time).total_seconds() / 86400
                     durations_days.append(delta_days)
             prev_time = ev.changed_at
+
+    serialized_history = [
+        {
+            "id": h.id,
+            "user_id": h.user_id,
+            "previous_level": h.previous_level,
+            "new_level": h.new_level,
+            "changed_at": h.changed_at.isoformat() if h.changed_at else None,
+        }
+        for h in history
+        if h.new_level in LEVEL_ORDER
+    ]
 
     if not durations_days:
         return {
             "average_days_per_level": None,
             "sample_size": 0,
             "message": "Pas encore assez de données — le suivi vient de commencer, les chiffres apparaîtront avec le temps.",
+            "history": serialized_history,
         }
 
     avg = sum(durations_days) / len(durations_days)
-    return {"average_days_per_level": round(avg, 1), "sample_size": len(durations_days)}
+    return {
+        "average_days_per_level": round(avg, 1),
+        "sample_size": len(durations_days),
+        "history": serialized_history,
+    }
 
 
 # NOUVEAU — activité réelle par salon de discussion

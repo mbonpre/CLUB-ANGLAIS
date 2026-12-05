@@ -1,15 +1,17 @@
 from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy.orm import Session
 from pydantic import BaseModel
+from sqlalchemy.orm import Session
 
 from app.database import get_db
-from app.models.user import User, UserRole
 from app.models.level_history import LevelHistory
-from app.services.auth_utils import get_current_user
 from app.models.section import Section
 from app.models.section_history import SectionHistory
+from app.models.user import User, UserRole
+from app.services.auth_utils import get_current_user
 
 router = APIRouter(prefix="/admin", tags=["Administration"])
+
+VALID_LEVELS = {"A1", "A2", "B1", "B2", "C1", "C2"}
 
 
 def _require_admin_or_cm(current_user: User):
@@ -45,9 +47,6 @@ class LevelUpdate(BaseModel):
     english_level: str
 
 
-VALID_LEVELS = {"A1", "A2", "B1", "B2", "C1", "C2"}
-
-
 @router.patch("/users/{user_id}/level")
 def update_member_level(
     user_id: int,
@@ -57,21 +56,36 @@ def update_member_level(
 ):
     _require_admin_or_cm(current_user)
 
-    if data.english_level not in VALID_LEVELS:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Niveau invalide (A1 à C2 attendu).")
+    normalized_level = (data.english_level or "").strip().upper()
+    if normalized_level not in VALID_LEVELS:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Niveau invalide (A1 à C2 attendu).",
+        )
 
     user = _get_manageable_user(db, user_id, current_user)
 
     old_level = user.english_level
-    user.english_level = data.english_level
+    has_history = db.query(LevelHistory.id).filter(LevelHistory.user_id == user.id).first() is not None
+    user.english_level = normalized_level
 
-    # Trace l'historique pour pouvoir calculer le progrès moyen plus tard
-    if old_level != data.english_level:
-        db.add(LevelHistory(user_id=user.id, previous_level=old_level, new_level=data.english_level))
+    # Trace l'historique lors d'un changement ou d'une première initialisation explicite
+    if old_level != normalized_level or not has_history:
+        db.add(
+            LevelHistory(
+                user_id=user.id,
+                previous_level=old_level or "UNSET",
+                new_level=normalized_level,
+            )
+        )
 
     db.commit()
     db.refresh(user)
-    return {"message": f"Niveau de {user.full_name} mis à jour : {user.english_level}", "user_id": user.id}
+    return {
+        "message": f"Niveau de {user.full_name} mis à jour : {user.english_level}",
+        "user_id": user.id,
+        "english_level": user.english_level,
+    }
 
 
 @router.patch("/users/{user_id}/toggle-active")
@@ -83,14 +97,20 @@ def toggle_member_active(
     _require_admin_or_cm(current_user)
 
     if user_id == current_user.id:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Vous ne pouvez pas désactiver votre propre compte.")
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Vous ne pouvez pas désactiver votre propre compte.",
+        )
 
     user = _get_manageable_user(db, user_id, current_user)
 
     user.is_active = not user.is_active
     db.commit()
     db.refresh(user)
-    return {"message": f"{user.full_name} est maintenant {'actif' if user.is_active else 'désactivé'}.", "is_active": user.is_active}
+    return {
+        "message": f"{user.full_name} est maintenant {'actif' if user.is_active else 'désactivé'}.",
+        "is_active": user.is_active,
+    }
 
 
 class SectionUpdate(BaseModel):
@@ -105,9 +125,13 @@ def update_user_section(
     current_user: User = Depends(get_current_user),
 ):
     if not current_user.is_super_admin:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Seul le Super Admin peut changer la section d'un utilisateur.")
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Seul le Super Admin peut changer la section d'un utilisateur.",
+        )
 
-    if data.section not in [s.value for s in Section]:
+    normalized_section = (data.section or "").strip()
+    if normalized_section not in [s.value for s in Section]:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Section invalide.")
 
     user = db.query(User).filter(User.id == user_id).first()
@@ -115,19 +139,27 @@ def update_user_section(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Utilisateur introuvable.")
 
     previous_section = user.section.value if user.section else None
-    if previous_section == data.section:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Cet utilisateur est déjà dans cette section.")
+    if previous_section == normalized_section:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Cet utilisateur est déjà dans cette section.",
+        )
 
-    user.section = Section(data.section)
-    db.add(SectionHistory(
-        user_id=user.id, changed_by_id=current_user.id,
-        previous_section=previous_section, new_section=data.section,
-    ))
+    user.section = Section(normalized_section)
+    db.add(
+        SectionHistory(
+            user_id=user.id,
+            changed_by_id=current_user.id,
+            previous_section=previous_section,
+            new_section=normalized_section,
+        )
+    )
     db.commit()
     db.refresh(user)
     return {
-        "message": f"{user.full_name} est maintenant dans la section {data.section}.",
-        "user_id": user.id, "section": user.section.value,
+        "message": f"{user.full_name} est maintenant dans la section {user.section.value}.",
+        "user_id": user.id,
+        "section": user.section.value,
     }
 
 
@@ -138,9 +170,15 @@ def delete_user(
     current_user: User = Depends(get_current_user),
 ):
     if not current_user.is_super_admin:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Seul le Super Admin peut supprimer un compte.")
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Seul le Super Admin peut supprimer un compte.",
+        )
     if user_id == current_user.id:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Vous ne pouvez pas supprimer votre propre compte.")
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Vous ne pouvez pas supprimer votre propre compte.",
+        )
 
     user = db.query(User).filter(User.id == user_id).first()
     if not user:
@@ -154,6 +192,9 @@ def delete_user(
         db.rollback()
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Impossible de supprimer {full_name} : il a des données liées (publications, messages...). Bannissez-le plutôt si vous ne pouvez pas le supprimer.",
+            detail=(
+                f"Impossible de supprimer {full_name} : il a des données liées "
+                "(publications, messages...). Bannissez-le plutôt si vous ne pouvez pas le supprimer."
+            ),
         )
     return {"message": f"{full_name} a été supprimé définitivement."}

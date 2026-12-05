@@ -2,7 +2,7 @@ import json
 import os
 import re
 import tempfile
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import List, Optional
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
@@ -36,6 +36,7 @@ from app.services.auth_utils import get_current_user
 router = APIRouter(prefix="/assessment", tags=["Évaluation de niveau"])
 LEVEL_ORDER = ["A1", "A2", "B1", "B2", "C1", "C2"]
 DEFAULT_TEST_URL = "https://getnivelo.com"
+RETAKE_COOLDOWN_DAYS = 30
 
 # Normalise les résultats hybrides (ex: "A2-B1" -> "A2" selon "Most likely: A2")
 LEVEL_ALIASES = {
@@ -109,22 +110,110 @@ def _normalize_level(raw_value: str) -> str:
     raise HTTPException(status_code=400, detail="Niveau invalide (A1 à C2).")
 
 
+
+
+
+def _get_lock_status(db: Session, user_id: int, cooldown_days: int = RETAKE_COOLDOWN_DAYS) -> dict:
+    """Calcule si le niveau est verrouillé pour la période mensuelle (30 jours)."""
+    last_record = _get_last_level_record(db, user_id)
+    if not last_record:
+        return {
+            "is_locked": False,
+            "last_recorded_at": None,
+            "next_allowed_at": None,
+            "cooldown_days": cooldown_days,
+        }
+
+def _get_last_level_record(db: Session, user_id: int) -> Optional[LevelHistory]:
+    """Récupère le dernier enregistrement d'historique de niveau de l'utilisateur."""
+    return (
+        db.query(LevelHistory)
+        .filter(LevelHistory.user_id == user_id)
+        .order_by(LevelHistory.changed_at.desc(), LevelHistory.id.desc())
+        .first()
+    )
+
+
+def _get_lock_status(db: Session, user_id: int, cooldown_days: int = RETAKE_COOLDOWN_DAYS) -> dict:
+    """Calcule si le niveau est verrouillé pour la période mensuelle (30 jours)."""
+    last_record = _get_last_level_record(db, user_id)
+    if not last_record:
+        return {
+            "is_locked": False,
+            "last_recorded_at": None,
+            "next_allowed_at": None,
+            "cooldown_days": cooldown_days,
+        }
+
+    recorded_at = last_record.changed_at
+    if recorded_at is None:
+        return {
+            "is_locked": True,
+            "last_recorded_at": None,
+            "next_allowed_at": None,
+            "cooldown_days": cooldown_days,
+        }
+
+    next_allowed_at = recorded_at + timedelta(days=cooldown_days)
+    now = datetime.now(recorded_at.tzinfo) if getattr(recorded_at, "tzinfo", None) else datetime.now()
+    is_locked = now < next_allowed_at
+
+    return {
+        "is_locked": is_locked,
+        "last_recorded_at": recorded_at.isoformat(),
+        "next_allowed_at": next_allowed_at.isoformat(),
+        "cooldown_days": cooldown_days,
+    }
+        
+
 def _has_recorded_level(db: Session, user_id: int) -> bool:
-    """Indique si un niveau a déjà été enregistré dans l'historique de l'utilisateur."""
-    return db.query(LevelHistory.id).filter(LevelHistory.user_id == user_id).first() is not None
+    """Indique si l'utilisateur est actuellement dans sa période de verrouillage mensuel."""
+    return _get_lock_status(db, user_id)["is_locked"]
 
 
-def _apply_user_level(db: Session, user: User, new_level: str) -> bool:
-    """Met à jour le niveau du membre et trace l'historique si le niveau change."""
+def _enforce_monthly_retake_rule(db: Session, user: User):
+    """Bloque la mise à jour si le membre a déjà validé son niveau depuis moins de 30 jours."""
+    is_privileged = user.role in [UserRole.ADMIN, UserRole.COMMUNITY_MANAGER]
+    if is_privileged:
+        return
+
+    status = _get_lock_status(db, user.id, RETAKE_COOLDOWN_DAYS)
+    if status["is_locked"]:
+        next_date_str = ""
+        if status["next_allowed_at"]:
+            try:
+                dt = datetime.fromisoformat(status["next_allowed_at"])
+                next_date_str = f" à partir du {dt.strftime('%d/%m/%Y à %H:%M')}"
+            except ValueError:
+                next_date_str = ""
+        raise HTTPException(
+            status_code=403,
+            detail=(
+                f"Ton niveau est verrouillé pour {RETAKE_COOLDOWN_DAYS} jours après ton dernier test. "
+                f"Tu pourras repasser le test{next_date_str}."
+            ),
+        )
+
+
+def _apply_user_level(db: Session, user: User, new_level: str, force_record: bool = False) -> bool:
+    """Met à jour le niveau du membre et trace l'historique (y compris si force_record=True)."""
     normalized = _normalize_level(new_level)
     if normalized not in LEVEL_ORDER:
         raise HTTPException(status_code=400, detail="Niveau invalide (A1 à C2).")
 
-    changed = user.english_level != normalized
-    if changed:
-        old_level = user.english_level or "A1"
-        user.english_level = normalized
-        db.add(LevelHistory(user_id=user.id, previous_level=old_level, new_level=normalized))
+    previous = user.english_level
+    changed = previous != normalized
+
+    if changed or force_record:
+        db.add(
+            LevelHistory(
+                user_id=user.id,
+                previous_level=previous or "UNSET",
+                new_level=normalized,
+            )
+        )
+
+    user.english_level = normalized
     return changed
 
 
@@ -143,11 +232,20 @@ def _extract_text_from_image_file(file_path: str) -> str:
         return pytesseract.image_to_string(gray, config="--psm 6")
 
 
-def _level_update_payload(user: User, changed: bool, message: str, detected_level: Optional[str] = None) -> dict:
+def _level_update_payload(
+    db: Session,
+    user: User,
+    changed: bool,
+    message: str,
+    detected_level: Optional[str] = None,
+) -> dict:
+    lock_info = _get_lock_status(db, user.id, RETAKE_COOLDOWN_DAYS)
     payload = {
         "message": message,
         "changed": changed,
-        "is_locked": True,
+        "is_locked": lock_info["is_locked"],
+        "next_allowed_at": lock_info["next_allowed_at"],
+        "cooldown_days": lock_info["cooldown_days"],
         "english_level": user.english_level,
         "section": user.section.value if user.section else None,
         "user": {
@@ -170,12 +268,15 @@ def get_assessment_config(
     current_user: User = Depends(get_current_user),
 ):
     test_url = os.getenv("LEVEL_TEST_URL", DEFAULT_TEST_URL).strip() or DEFAULT_TEST_URL
-    is_locked = _has_recorded_level(db, current_user.id)
+    lock_info = _get_lock_status(db, current_user.id, RETAKE_COOLDOWN_DAYS)
     return {
         "test_url": test_url,
         "levels": LEVEL_ORDER,
         "current_level": current_user.english_level or "A1",
-        "is_locked": is_locked,
+        "is_locked": lock_info["is_locked"],
+        "last_recorded_at": lock_info["last_recorded_at"],
+        "next_allowed_at": lock_info["next_allowed_at"],
+        "cooldown_days": lock_info["cooldown_days"],
     }
 
 
@@ -185,20 +286,19 @@ def set_user_level(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    """Applique une seule fois le niveau obtenu après le test externe puis le verrouille."""
-    is_privileged = current_user.role in [UserRole.ADMIN, UserRole.COMMUNITY_MANAGER]
-    if not is_privileged and _has_recorded_level(db, current_user.id):
-        raise HTTPException(
-            status_code=403,
-            detail="Ton niveau a déjà été enregistré et verrouillé. Contacte un administrateur si nécessaire.",
-        )
+    """Applique le niveau obtenu après le test externe puis le verrouille pour 30 jours."""
+    _enforce_monthly_retake_rule(db, current_user)
 
-    changed = _apply_user_level(db, current_user, data.level)
+    changed = _apply_user_level(db, current_user, data.level, force_record=True)
     db.commit()
     db.refresh(current_user)
 
-    msg = "Niveau détecté et verrouillé automatiquement." if changed else "Niveau déjà à jour et verrouillé."
-    return _level_update_payload(current_user, changed, msg)
+    msg = (
+        f"Niveau détecté et verrouillé pour {RETAKE_COOLDOWN_DAYS} jours."
+        if changed
+        else f"Niveau confirmé et verrouillé pour {RETAKE_COOLDOWN_DAYS} jours."
+    )
+    return _level_update_payload(db, current_user, changed, msg)
 
 
 @router.post("/upload-screenshot")
@@ -207,13 +307,8 @@ async def upload_nivelo_screenshot(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    """Lit une capture d'écran Nivelo, met à jour et verrouille le niveau, puis supprime l'image."""
-    is_privileged = current_user.role in [UserRole.ADMIN, UserRole.COMMUNITY_MANAGER]
-    if not is_privileged and _has_recorded_level(db, current_user.id):
-        raise HTTPException(
-            status_code=403,
-            detail="Ton niveau a déjà été enregistré et verrouillé. Contacte un administrateur si nécessaire.",
-        )
+    """Lit une capture d'écran Nivelo, met à jour et verrouille le niveau (30j), puis supprime l'image."""
+    _enforce_monthly_retake_rule(db, current_user)
 
     if not file.content_type or not file.content_type.startswith("image/"):
         raise HTTPException(status_code=400, detail="Veuillez envoyer une image valide (PNG, JPG, WEBP).")
@@ -232,16 +327,16 @@ async def upload_nivelo_screenshot(
         extracted_text = _extract_text_from_image_file(tmp_path)
         detected_level = _normalize_level(extracted_text)
 
-        changed = _apply_user_level(db, current_user, detected_level)
+        changed = _apply_user_level(db, current_user, detected_level, force_record=True)
         db.commit()
         db.refresh(current_user)
 
         msg = (
-            "Capture lue, niveau mis à jour et verrouillé automatiquement. La capture a été supprimée."
+            f"Capture lue, niveau mis à jour et verrouillé pour {RETAKE_COOLDOWN_DAYS} jours. La capture a été supprimée."
             if changed
-            else "Capture lue, niveau déjà à jour et verrouillé. La capture a été supprimée."
+            else f"Capture lue, niveau confirmé et verrouillé pour {RETAKE_COOLDOWN_DAYS} jours. La capture a été supprimée."
         )
-        return _level_update_payload(current_user, changed, msg, detected_level=detected_level)
+        return _level_update_payload(db, current_user, changed, msg, detected_level=detected_level)
     finally:
         # Suppression systématique de la capture après lecture
         if tmp_path and os.path.exists(tmp_path):
@@ -329,7 +424,7 @@ def validate_assessment(
     if _section_scoped(current_user) and user.section != current_user.section:
         raise HTTPException(status_code=403, detail="Vous ne pouvez valider que les évaluations de votre section.")
 
-    _apply_user_level(db, user, data.final_level)
+    _apply_user_level(db, user, data.final_level, force_record=True)
 
     assessment.final_level = data.final_level
     assessment.is_validated = True

@@ -1,15 +1,21 @@
 import { useState, useEffect, useCallback } from 'react';
-import { Pencil, Trash2, Languages, Heart, Lock } from 'lucide-react';
+import { Pencil, Trash2, Languages, Heart, Lock, X, ImagePlus } from 'lucide-react';
 import { API_BASE_URL } from '../config';
 
-const detectLanguage = (t) => /[àâäéèêëîïôöùûüç]|(?:\b(le|la|les|des|une|un|est|vous|je|nous|avec|bonjour|merci)\b)/i.test(t) ? 'fr' : 'en';
-const getInitials = (n) => { if (!n) return '?'; const p = n.trim().split(/\s+/); return p.length >= 2 ? (p[0][0]+p[1][0]).toUpperCase() : p[0].slice(0,2).toUpperCase(); };
+const detectLanguage = (t) =>
+  /[àâäéèêëîïôöùûüç]|(?:\b(le|la|les|des|une|un|est|vous|je|nous|avec|bonjour|merci)\b)/i.test(t)
+    ? 'fr'
+    : 'en';
 
-// Les dates du serveur sont en UTC mais peuvent arriver sans fuseau : on force le "Z"
-// pour que le navigateur les convertisse correctement (sinon décalage d'1 h au Bénin).
+const getInitials = (n) => {
+  if (!n) return '?';
+  const p = n.trim().split(/\s+/);
+  return p.length >= 2 ? (p[0][0] + p[1][0]).toUpperCase() : p[0].slice(0, 2).toUpperCase();
+};
+
 const parseServerDate = (iso) => {
   if (!iso) return new Date(NaN);
-  let s = String(iso).replace(/(\.\d{3})\d+/, '$1'); // microsecondes -> millisecondes
+  let s = String(iso).replace(/(\.\d{3})\d+/, '$1');
   if (!/(Z|[+-]\d{2}:?\d{2})$/i.test(s)) s += 'Z';
   return new Date(s);
 };
@@ -18,17 +24,39 @@ const timeAgo = (iso) => {
   const t = parseServerDate(iso).getTime();
   if (Number.isNaN(t)) return '';
   const m = Math.max(0, Math.floor((Date.now() - t) / 60000));
-  if (m < 1) return "À l'instant"; if (m < 60) return `${m} min`;
-  const h = Math.floor(m/60); if (h < 24) return `${h} h`;
-  return `${Math.floor(h/24)} j`;
+  if (m < 1) return "À l'instant";
+  if (m < 60) return `${m} min`;
+  const h = Math.floor(m / 60);
+  if (h < 24) return `${h} h`;
+  return `${Math.floor(h / 24)} j`;
+};
+
+const isImageUrl = (url = '') => /\.(jpeg|jpg|gif|png|webp)(\?.*)?$/i.test(url);
+const isAudioUrl = (url = '') => /\.(mp3|wav|ogg|m4a)(\?.*)?$/i.test(url);
+const isVideoUrl = (url = '') => /\.(mp4|webm)(\?.*)?$/i.test(url);
+
+// Récupère toutes les médias d'une publication sans casser les anciens posts qui n'ont que image_url
+const extractPostMedia = (post) => {
+  const rawList = Array.isArray(post.media_urls)
+    ? post.media_urls
+    : Array.isArray(post.images)
+      ? post.images
+      : [];
+  const normalized = rawList
+    .map((item) => (typeof item === 'string' ? item : item?.url || item?.image_url || ''))
+    .filter(Boolean);
+
+  if (normalized.length > 0) return normalized;
+  return post.image_url ? [post.image_url] : [];
 };
 
 function CommentItem({ c, onLike }) {
   const [liked, setLiked] = useState(false);
   const [count, setCount] = useState(c.likes_count || 0);
-  const like = async () => {
+  const like = () => {
     if (liked) return;
-    setLiked(true); setCount(x => x + 1);
+    setLiked(true);
+    setCount((x) => x + 1);
     onLike(c.id);
   };
   return (
@@ -42,11 +70,95 @@ function CommentItem({ c, onLike }) {
           <p className="text-xs text-slate-700 break-words">{c.text}</p>
         </div>
         <div className="flex items-center gap-3 mt-0.5 ml-2 text-[10px] text-slate-400 font-semibold">
-          <button onClick={like} className={liked ? 'text-red-600' : 'hover:underline'}>J'aime</button>
+          <button onClick={like} className={liked ? 'text-red-600' : 'hover:underline'}>
+            J&apos;aime
+          </button>
           <span>{timeAgo(c.created_at)}</span>
-          {count > 0 && <span className="flex items-center gap-0.5"><Heart size={10} className="fill-current" /> {count}</span>}
+          {count > 0 && (
+            <span className="flex items-center gap-0.5">
+              <Heart size={10} className="fill-current" /> {count}
+            </span>
+          )}
         </div>
       </div>
+    </div>
+  );
+}
+
+function FacebookMediaGrid({ urls, onOpenLightbox }) {
+  if (!urls || urls.length === 0) return null;
+
+  const images = urls.filter(isImageUrl);
+  const others = urls.filter((u) => !isImageUrl(u));
+
+  const renderImageTile = (url, index, extraClass = '', overlayExtraCount = 0) => (
+    <div
+      key={`${url}-${index}`}
+      onClick={() => onOpenLightbox?.(images, Math.max(0, images.indexOf(url)))}
+      className={`relative overflow-hidden bg-slate-100 border border-slate-200 cursor-pointer group ${extraClass}`}
+    >
+      <img
+        src={url}
+        alt={`Média ${index + 1}`}
+        className="w-full h-full object-cover transition-transform duration-200 group-hover:scale-[1.02]"
+      />
+      {overlayExtraCount > 0 && (
+        <div className="absolute inset-0 bg-slate-950/60 flex items-center justify-center text-white text-xl font-black">
+          +{overlayExtraCount}
+        </div>
+      )}
+    </div>
+  );
+
+  return (
+    <div className="mb-3 space-y-2">
+      {images.length === 1 && (
+        <div className="rounded-lg overflow-hidden border border-slate-200 max-h-80">
+          {renderImageTile(images[0], 0, 'max-h-80 w-full')}
+        </div>
+      )}
+
+      {images.length === 2 && (
+        <div className="grid grid-cols-2 gap-1.5 rounded-lg overflow-hidden h-64">
+          {images.map((url, idx) => renderImageTile(url, idx, 'h-full w-full'))}
+        </div>
+      )}
+
+      {images.length === 3 && (
+        <div className="grid grid-cols-2 gap-1.5 rounded-lg overflow-hidden h-72">
+          {renderImageTile(images[0], 0, 'row-span-2 h-full w-full')}
+          {renderImageTile(images[1], 1, 'h-full w-full')}
+          {renderImageTile(images[2], 2, 'h-full w-full')}
+        </div>
+      )}
+
+      {images.length >= 4 && (
+        <div className="grid grid-cols-2 gap-1.5 rounded-lg overflow-hidden h-72">
+          {images.slice(0, 4).map((url, idx) => (
+            renderImageTile(
+              url,
+              idx,
+              'h-full w-full',
+              idx === 3 && images.length > 4 ? images.length - 4 : 0
+            )
+          ))}
+        </div>
+      )}
+
+      {others.map((url, idx) => (
+        <div key={`other-${url}-${idx}`}>
+          {isAudioUrl(url) && (
+            <audio controls className="w-full mt-1">
+              <source src={url} />
+            </audio>
+          )}
+          {isVideoUrl(url) && (
+            <video controls className="rounded-lg max-h-72 w-full mt-1 border border-slate-200">
+              <source src={url} />
+            </video>
+          )}
+        </div>
+      ))}
     </div>
   );
 }
@@ -56,7 +168,8 @@ export default function Posts({ activeTab, isAuthenticated, onRequestLogin }) {
   const [title, setTitle] = useState('');
   const [content, setContent] = useState('');
   const [postType, setPostType] = useState(activeTab === 'official' ? 'official' : 'community');
-  const [mediaFile, setMediaFile] = useState(null);
+  const [mediaItems, setMediaItems] = useState([]); // [{ file, previewUrl, isImage }]
+  const [lightbox, setLightbox] = useState(null); // { images: string[], index: number }
   const [error, setError] = useState('');
   const [postsError, setPostsError] = useState('');
   const [loading, setLoading] = useState(true);
@@ -75,9 +188,53 @@ export default function Posts({ activeTab, isAuthenticated, onRequestLogin }) {
   const [savingEdit, setSavingEdit] = useState(false);
   const [deletingPostId, setDeletingPostId] = useState(null);
 
-  const authHeaders = () => ({ 'Content-Type': 'application/json', 'Authorization': `Bearer ${localStorage.getItem('token')}` });
+  const authHeaders = () => ({
+    'Content-Type': 'application/json',
+    Authorization: `Bearer ${localStorage.getItem('token')}`,
+  });
 
-  useEffect(() => { setPostType(activeTab === 'official' ? 'official' : 'community'); }, [activeTab]);
+  useEffect(() => {
+    setPostType(activeTab === 'official' ? 'official' : 'community');
+  }, [activeTab]);
+
+  useEffect(() => {
+    return () => {
+      mediaItems.forEach((item) => {
+        if (item.previewUrl) URL.revokeObjectURL(item.previewUrl);
+      });
+    };
+  }, [mediaItems]);
+
+  const handleFilesSelected = (e) => {
+    const selected = Array.from(e.target.files || []);
+    if (selected.length === 0) return;
+
+    const mapped = selected.map((file) => ({
+      file,
+      previewUrl: URL.createObjectURL(file),
+      isImage: file.type.startsWith('image/'),
+    }));
+
+    setMediaItems((prev) => [...prev, ...mapped]);
+    e.target.value = '';
+  };
+
+  const removeSelectedMedia = (indexToRemove) => {
+    setMediaItems((prev) => {
+      const target = prev[indexToRemove];
+      if (target?.previewUrl) URL.revokeObjectURL(target.previewUrl);
+      return prev.filter((_, idx) => idx !== indexToRemove);
+    });
+  };
+
+  const clearSelectedMedia = () => {
+    setMediaItems((prev) => {
+      prev.forEach((item) => {
+        if (item.previewUrl) URL.revokeObjectURL(item.previewUrl);
+      });
+      return [];
+    });
+  };
 
   const fetchPosts = useCallback(async () => {
     setPostsError('');
@@ -86,28 +243,47 @@ export default function Posts({ activeTab, isAuthenticated, onRequestLogin }) {
       if (!r.ok) throw new Error(`Erreur serveur (${r.status})`);
       const d = await r.json();
       if (Array.isArray(d)) setPosts(d);
-    } catch (e) { setPostsError("Impossible de charger les publications. Vérifie le serveur backend."); }
-    finally { setLoading(false); }
+    } catch (e) {
+      setPostsError('Impossible de charger les publications. Vérifie le serveur backend.');
+    } finally {
+      setLoading(false);
+    }
   }, [activeTab]);
 
   const fetchMyLikes = useCallback(async () => {
-    if (!isAuthenticated) { setMyLikedIds(new Set()); return; }
+    if (!isAuthenticated) {
+      setMyLikedIds(new Set());
+      return;
+    }
     try {
-      const r = await fetch(`${API_BASE_URL}/posts/my-likes`, { headers: { 'Authorization': `Bearer ${localStorage.getItem('token')}` } });
+      const r = await fetch(`${API_BASE_URL}/posts/my-likes`, {
+        headers: { Authorization: `Bearer ${localStorage.getItem('token')}` },
+      });
       if (r.ok) setMyLikedIds(new Set(await r.json()));
     } catch (e) {}
   }, [isAuthenticated]);
 
   const fetchCurrentUser = useCallback(async () => {
-    if (!isAuthenticated) { setCurrentUser(null); return; }
+    if (!isAuthenticated) {
+      setCurrentUser(null);
+      return;
+    }
     try {
-      const r = await fetch(`${API_BASE_URL}/auth/me`, { headers: { 'Authorization': `Bearer ${localStorage.getItem('token')}` } });
+      const r = await fetch(`${API_BASE_URL}/auth/me`, {
+        headers: { Authorization: `Bearer ${localStorage.getItem('token')}` },
+      });
       if (r.ok) setCurrentUser(await r.json());
     } catch (e) {}
   }, [isAuthenticated]);
 
-  useEffect(() => { fetchPosts(); }, [fetchPosts]);
-  useEffect(() => { fetchMyLikes(); fetchCurrentUser(); }, [fetchMyLikes, fetchCurrentUser]);
+  useEffect(() => {
+    fetchPosts();
+  }, [fetchPosts]);
+
+  useEffect(() => {
+    fetchMyLikes();
+    fetchCurrentUser();
+  }, [fetchMyLikes, fetchCurrentUser]);
 
   useEffect(() => {
     const onLevelUpdated = () => {
@@ -120,26 +296,51 @@ export default function Posts({ activeTab, isAuthenticated, onRequestLogin }) {
 
   const handleCreatePost = async (e) => {
     e.preventDefault();
-    if (creatingPost) return; // évite les doubles publications (double clic)
+    if (creatingPost) return;
     setError('');
     setCreatingPost(true);
-    const token = localStorage.getItem("token");
+    const token = localStorage.getItem('token');
+
     try {
-      let mediaUrl = "";
-      if (mediaFile) {
-        const fd = new FormData(); fd.append("file", mediaFile);
-        const up = await fetch(API_BASE_URL + "/upload/", { method: "POST", body: fd });
-        if (!up.ok) throw new Error("Erreur upload.");
-        mediaUrl = (await up.json()).url;
+      const uploadedUrls = [];
+      for (const item of mediaItems) {
+        const fd = new FormData();
+        fd.append('file', item.file);
+        const up = await fetch(`${API_BASE_URL}/upload/`, {
+          method: 'POST',
+          headers: token ? { Authorization: `Bearer ${token}` } : {},
+          body: fd,
+        });
+        if (!up.ok) throw new Error("Erreur lors de l'upload d'un média.");
+        const upData = await up.json();
+        if (upData?.url) uploadedUrls.push(upData.url);
       }
+
+      const payload = {
+        title: title.trim(),
+        content: content.trim(),
+        post_type: postType,
+        image_url: uploadedUrls[0] || '',
+        media_urls: uploadedUrls,
+      };
+
       const r = await fetch(`${API_BASE_URL}/posts/`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
-        body: JSON.stringify({ title: title.trim(), content: content.trim(), post_type: postType, image_url: mediaUrl })
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify(payload),
       });
       const d = await r.json();
-      if (!r.ok) throw new Error(d.detail || "Erreur.");
-      setTitle(''); setContent(''); setMediaFile(null); fetchPosts();
-    } catch (e) { setError(e.message); } finally { setCreatingPost(false); }
+      if (!r.ok) throw new Error(d.detail || 'Erreur.');
+
+      setTitle('');
+      setContent('');
+      clearSelectedMedia();
+      fetchPosts();
+    } catch (e) {
+      setError(e.message);
+    } finally {
+      setCreatingPost(false);
+    }
   };
 
   const startEditPost = (post) => {
@@ -159,77 +360,142 @@ export default function Posts({ activeTab, isAuthenticated, onRequestLogin }) {
     setSavingEdit(true);
     try {
       const r = await fetch(`${API_BASE_URL}/posts/${post.id}`, {
-        method: 'PUT', headers: authHeaders(),
-        body: JSON.stringify({ title: editTitle.trim(), content: editContent.trim(), image_url: post.image_url || null }),
+        method: 'PUT',
+        headers: authHeaders(),
+        body: JSON.stringify({
+          title: editTitle.trim(),
+          content: editContent.trim(),
+          image_url: post.image_url || null,
+          media_urls: extractPostMedia(post),
+        }),
       });
       const d = await r.json();
-      if (!r.ok) throw new Error(d.detail || "Erreur lors de la modification.");
-      setPosts(p => p.map(x => x.id === post.id ? { ...x, title: d.title, content: d.content } : x));
-      // L'ancienne traduction ne correspond plus au texte modifié
-      setTranslations(prev => { const n = { ...prev }; delete n[post.id]; return n; });
+      if (!r.ok) throw new Error(d.detail || 'Erreur lors de la modification.');
+      setPosts((p) =>
+        p.map((x) => (x.id === post.id ? { ...x, title: d.title, content: d.content } : x))
+      );
+      setTranslations((prev) => {
+        const n = { ...prev };
+        delete n[post.id];
+        return n;
+      });
       cancelEditPost();
-    } catch (e) { alert(e.message); } finally { setSavingEdit(false); }
+    } catch (e) {
+      alert(e.message);
+    } finally {
+      setSavingEdit(false);
+    }
   };
 
   const handleDeletePost = async (post) => {
-    if (!window.confirm("Supprimer définitivement cette publication ?")) return;
+    if (!window.confirm('Supprimer définitivement cette publication ?')) return;
     setDeletingPostId(post.id);
     try {
-      const r = await fetch(`${API_BASE_URL}/posts/${post.id}`, { method: 'DELETE', headers: authHeaders() });
+      const r = await fetch(`${API_BASE_URL}/posts/${post.id}`, {
+        method: 'DELETE',
+        headers: authHeaders(),
+      });
       const d = await r.json();
-      if (!r.ok) throw new Error(d.detail || "Erreur lors de la suppression.");
-      setPosts(p => p.filter(x => x.id !== post.id));
-    } catch (e) { alert(e.message); } finally { setDeletingPostId(null); }
+      if (!r.ok) throw new Error(d.detail || 'Erreur lors de la suppression.');
+      setPosts((p) => p.filter((x) => x.id !== post.id));
+    } catch (e) {
+      alert(e.message);
+    } finally {
+      setDeletingPostId(null);
+    }
   };
 
   const handleTranslate = async (postId, text) => {
     const cur = translations[postId];
-    if (cur?.isTranslated) { setTranslations(prev => ({ ...prev, [postId]: { ...prev[postId], isTranslated: false } })); return; }
-    if (cur?.translatedText) { setTranslations(prev => ({ ...prev, [postId]: { ...prev[postId], isTranslated: true } })); return; }
+    if (cur?.isTranslated) {
+      setTranslations((prev) => ({ ...prev, [postId]: { ...prev[postId], isTranslated: false } }));
+      return;
+    }
+    if (cur?.translatedText) {
+      setTranslations((prev) => ({ ...prev, [postId]: { ...prev[postId], isTranslated: true } }));
+      return;
+    }
     setTranslatingPostId(postId);
     try {
       const target = detectLanguage(text) === 'fr' ? 'en' : 'fr';
-      const r = await fetch(`${API_BASE_URL}/translate/?text=${encodeURIComponent(text.slice(0,490))}&target=${target}`);
-      if (!r.ok) { const e = await r.json().catch(()=>({})); throw new Error(e.detail || `Erreur ${r.status}`); }
+      const r = await fetch(
+        `${API_BASE_URL}/translate/?text=${encodeURIComponent(text.slice(0, 490))}&target=${target}`
+      );
+      if (!r.ok) {
+        const e = await r.json().catch(() => ({}));
+        throw new Error(e.detail || `Erreur ${r.status}`);
+      }
       const d = await r.json();
       if (!d.translatedText) throw new Error('Réponse vide');
-      setTranslations(prev => ({ ...prev, [postId]: { translatedText: d.translatedText, isTranslated: true } }));
+      setTranslations((prev) => ({
+        ...prev,
+        [postId]: { translatedText: d.translatedText, isTranslated: true },
+      }));
     } catch (e) {
-      // Pas de mise en cache de l'erreur : un nouveau clic relance la traduction
       alert(`Traduction indisponible (${e.message})`);
-    } finally { setTranslatingPostId(null); }
+    } finally {
+      setTranslatingPostId(null);
+    }
   };
 
   const handleLike = async (postId) => {
-    if (!isAuthenticated) { onRequestLogin?.(); return; }
+    if (!isAuthenticated) {
+      onRequestLogin?.();
+      return;
+    }
     setLikingId(postId);
     try {
-      const r = await fetch(`${API_BASE_URL}/posts/${postId}/like`, { method: 'POST', headers: { 'Authorization': `Bearer ${localStorage.getItem('token')}` } });
+      const r = await fetch(`${API_BASE_URL}/posts/${postId}/like`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${localStorage.getItem('token')}` },
+      });
       if (!r.ok) throw new Error(`Erreur ${r.status}`);
       const d = await r.json();
-      setPosts(p => p.map(x => x.id === postId ? { ...x, likes_count: d.likes_count } : x));
-      setMyLikedIds(prev => { const n = new Set(prev); d.liked ? n.add(postId) : n.delete(postId); return n; });
-    } catch (e) {} finally { setLikingId(null); }
+      setPosts((p) => p.map((x) => (x.id === postId ? { ...x, likes_count: d.likes_count } : x)));
+      setMyLikedIds((prev) => {
+        const n = new Set(prev);
+        d.liked ? n.add(postId) : n.delete(postId);
+        return n;
+      });
+    } catch (e) {} finally {
+      setLikingId(null);
+    }
   };
 
   const handleAddComment = async (postId, e) => {
     e.preventDefault();
-    if (!isAuthenticated) { onRequestLogin?.(); return; }
+    if (!isAuthenticated) {
+      onRequestLogin?.();
+      return;
+    }
     const text = commentInputs[postId];
     if (!text?.trim()) return;
     setSubmittingCommentId(postId);
     try {
-      const r = await fetch(`${API_BASE_URL}/posts/${postId}/comments`, { method: 'POST', headers: authHeaders(), body: JSON.stringify({ text: text.trim() }) });
+      const r = await fetch(`${API_BASE_URL}/posts/${postId}/comments`, {
+        method: 'POST',
+        headers: authHeaders(),
+        body: JSON.stringify({ text: text.trim() }),
+      });
       const d = await r.json();
-      if (!r.ok) throw new Error(d.detail || "Erreur.");
-      setPosts(p => p.map(x => x.id === postId ? { ...x, comments: [...(x.comments || []), d] } : x));
-      setCommentInputs(prev => ({ ...prev, [postId]: '' }));
-      setExpandedComments(prev => new Set(prev).add(postId));
-    } catch (e) { alert(e.message); } finally { setSubmittingCommentId(null); }
+      if (!r.ok) throw new Error(d.detail || 'Erreur.');
+      setPosts((p) =>
+        p.map((x) => (x.id === postId ? { ...x, comments: [...(x.comments || []), d] } : x))
+      );
+      setCommentInputs((prev) => ({ ...prev, [postId]: '' }));
+      setExpandedComments((prev) => new Set(prev).add(postId));
+    } catch (e) {
+      alert(e.message);
+    } finally {
+      setSubmittingCommentId(null);
+    }
   };
 
   const likeComment = (commentId) => {
-    fetch(`${API_BASE_URL}/posts/comments/${commentId}/like`, { method: 'POST', headers: authHeaders() }).catch(()=>{});
+    fetch(`${API_BASE_URL}/posts/comments/${commentId}/like`, {
+      method: 'POST',
+      headers: authHeaders(),
+    }).catch(() => {});
   };
 
   return (
@@ -237,133 +503,386 @@ export default function Posts({ activeTab, isAuthenticated, onRequestLogin }) {
       {isAuthenticated ? (
         <div className="bg-white p-4 sm:p-6 rounded-lg shadow-sm border border-slate-200">
           <h2 className="text-base sm:text-lg font-bold mb-4 text-slate-900">Créer une publication</h2>
-          {error && <div className="mb-4 p-3 bg-red-50 border border-red-200 text-red-600 text-sm rounded">{error}</div>}
-          <form onSubmit={handleCreatePost} className="space-y-3 sm:space-y-4">
-            <input type="text" placeholder="Titre..." value={title} onChange={(e)=>setTitle(e.target.value)} className="w-full p-2.5 border border-slate-200 rounded text-sm focus:outline-none focus:ring-2 focus:ring-red-500" required />
-            <textarea placeholder="Message..." value={content} onChange={(e)=>setContent(e.target.value)} className="w-full p-2.5 border border-slate-200 rounded text-sm h-24 focus:outline-none focus:ring-2 focus:ring-red-500 resize-none" required />
-            <div>
-              <label className="block text-sm font-medium text-slate-700 mb-1">Média</label>
-              <input type="file" accept="image/*,audio/*,video/*" onChange={(e)=>setMediaFile(e.target.files[0])} className="w-full text-xs sm:text-sm text-slate-500 file:mr-3 sm:file:mr-4 file:py-2 file:px-3 sm:file:px-4 file:rounded file:border-0 file:text-xs sm:file:text-sm file:font-semibold file:bg-red-50 file:text-red-700" />
+          {error && (
+            <div className="mb-4 p-3 bg-red-50 border border-red-200 text-red-600 text-sm rounded">
+              {error}
             </div>
+          )}
+          <form onSubmit={handleCreatePost} className="space-y-3 sm:space-y-4">
+            <input
+              type="text"
+              placeholder="Titre..."
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+              className="w-full p-2.5 border border-slate-200 rounded text-sm focus:outline-none focus:ring-2 focus:ring-red-500"
+              required
+            />
+            <textarea
+              placeholder="Message..."
+              value={content}
+              onChange={(e) => setContent(e.target.value)}
+              className="w-full p-2.5 border border-slate-200 rounded text-sm h-24 focus:outline-none focus:ring-2 focus:ring-red-500 resize-none"
+              required
+            />
+
+            <div>
+              <label className="flex items-center justify-between text-sm font-medium text-slate-700 mb-1.5">
+                <span className="flex items-center gap-1.5">
+                  <ImagePlus size={16} className="text-red-600" />
+                  Photos / Médias (plusieurs photos autorisées)
+                </span>
+                {mediaItems.length > 0 && (
+                  <span className="text-xs text-slate-500">{mediaItems.length} sélectionné(s)</span>
+                )}
+              </label>
+              <input
+                type="file"
+                accept="image/*,audio/*,video/*"
+                multiple
+                onChange={handleFilesSelected}
+                className="w-full text-xs sm:text-sm text-slate-500 file:mr-3 sm:file:mr-4 file:py-2 file:px-3 sm:file:px-4 file:rounded file:border-0 file:text-xs sm:file:text-sm file:font-semibold file:bg-red-50 file:text-red-700 hover:file:bg-red-100"
+              />
+
+              {mediaItems.length > 0 && (
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 mt-3">
+                  {mediaItems.map((item, idx) => (
+                    <div
+                      key={item.previewUrl}
+                      className="relative rounded-lg overflow-hidden border border-slate-200 bg-slate-50 aspect-square flex items-center justify-center"
+                    >
+                      {item.isImage ? (
+                        <img
+                          src={item.previewUrl}
+                          alt={`Aperçu ${idx + 1}`}
+                          className="w-full h-full object-cover"
+                        />
+                      ) : (
+                        <span className="text-xs text-slate-600 px-2 text-center break-all">
+                          {item.file.name}
+                        </span>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => removeSelectedMedia(idx)}
+                        title="Retirer ce média"
+                        className="absolute top-1.5 right-1.5 w-6 h-6 rounded-full bg-slate-900/75 hover:bg-slate-900 text-white flex items-center justify-center"
+                      >
+                        <X size={13} />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
             <div className="flex flex-col sm:flex-row gap-3 sm:gap-4 sm:items-center">
-              <select value={postType} onChange={(e)=>setPostType(e.target.value)} className="w-full sm:w-auto p-2 border border-slate-200 rounded text-sm bg-white">
+              <select
+                value={postType}
+                onChange={(e) => setPostType(e.target.value)}
+                className="w-full sm:w-auto p-2 border border-slate-200 rounded text-sm bg-white"
+              >
                 <option value="community">Fil de la Communauté</option>
                 <option value="official">Annonce Officielle</option>
               </select>
-              <button type="submit" disabled={creatingPost} className="w-full sm:w-auto bg-red-600 hover:bg-red-700 text-white font-bold px-5 py-2 rounded text-sm disabled:opacity-50">{creatingPost ? 'Publication...' : 'Publier'}</button>
+              <button
+                type="submit"
+                disabled={creatingPost}
+                className="w-full sm:w-auto bg-red-600 hover:bg-red-700 text-white font-bold px-5 py-2 rounded text-sm disabled:opacity-50"
+              >
+                {creatingPost ? 'Publication...' : 'Publier'}
+              </button>
             </div>
           </form>
         </div>
       ) : (
         <div className="bg-white p-6 rounded-lg shadow-sm border border-slate-200 text-center">
-          <p className="text-sm text-slate-600 mb-3 flex items-center justify-center gap-1.5"><Lock size={14} /> Connecte-toi pour publier.</p>
-          <button onClick={onRequestLogin} className="bg-red-600 hover:bg-red-700 text-white font-bold px-5 py-2 rounded text-sm">Se connecter</button>
+          <p className="text-sm text-slate-600 mb-3 flex items-center justify-center gap-1.5">
+            <Lock size={14} /> Connecte-toi pour publier.
+          </p>
+          <button
+            onClick={onRequestLogin}
+            className="bg-red-600 hover:bg-red-700 text-white font-bold px-5 py-2 rounded text-sm"
+          >
+            Se connecter
+          </button>
         </div>
       )}
 
       <div className="space-y-4">
-        {loading ? <p className="text-center text-slate-500 py-6">Chargement...</p>
-        : postsError ? <p className="text-center text-red-700 py-6 bg-red-50 border border-red-200 rounded-lg px-4">⚠️ {postsError}</p>
-        : posts.length === 0 ? <p className="text-center text-slate-500 py-6 bg-white p-6 rounded-lg border border-slate-200">Aucune publication.</p>
-        : posts.map(post => {
-          const trans = translations[post.id];
-          const displayed = trans?.isTranslated ? trans.translatedText : post.content;
-          const isLiked = myLikedIds.has(post.id);
-          const isTranslating = translatingPostId === post.id;
-          const label = detectLanguage(post.content) === 'fr' ? 'Traduire en anglais' : 'Traduire en français';
-          const comments = post.comments || [];
-          const expanded = expandedComments.has(post.id);
-          const visibleComments = expanded ? comments : comments.slice(-2);
-          const isEditing = editingPostId === post.id;
-          const isOwner = currentUser && post.author_id === currentUser.id;
-          const canDelete = currentUser && (isOwner || ['ADMIN', 'COMMUNITY_MANAGER'].includes(currentUser.role));
+        {loading ? (
+          <p className="text-center text-slate-500 py-6">Chargement...</p>
+        ) : postsError ? (
+          <p className="text-center text-red-700 py-6 bg-red-50 border border-red-200 rounded-lg px-4">
+            ⚠️ {postsError}
+          </p>
+        ) : posts.length === 0 ? (
+          <p className="text-center text-slate-500 py-6 bg-white p-6 rounded-lg border border-slate-200">
+            Aucune publication.
+          </p>
+        ) : (
+          posts.map((post) => {
+            const trans = translations[post.id];
+            const displayed = trans?.isTranslated ? trans.translatedText : post.content;
+            const isLiked = myLikedIds.has(post.id);
+            const isTranslating = translatingPostId === post.id;
+            const label =
+              detectLanguage(post.content) === 'fr'
+                ? 'Traduire en anglais'
+                : 'Traduire en français';
+            const comments = post.comments || [];
+            const expanded = expandedComments.has(post.id);
+            const visibleComments = expanded ? comments : comments.slice(-2);
+            const isEditing = editingPostId === post.id;
+            const isOwner = currentUser && post.author_id === currentUser.id;
+            const canDelete =
+              currentUser && (isOwner || ['ADMIN', 'COMMUNITY_MANAGER'].includes(currentUser.role));
+            const postMediaUrls = extractPostMedia(post);
 
-          return (
-            <div key={post.id} className={`p-3.5 sm:p-5 rounded-lg shadow-sm border ${post.post_type === 'official' ? 'border-red-200 bg-red-50/40' : 'bg-white border-slate-200'}`}>
-              <div className="flex items-start justify-between gap-2 mb-2">
-                <div className="flex items-center gap-2.5 min-w-0 flex-1">
-                  <div className="w-9 h-9 shrink-0 rounded-full bg-gradient-to-br from-red-500 to-rose-700 text-white flex items-center justify-center text-xs font-bold">{getInitials(post.author?.full_name)}</div>
-                  <div className="min-w-0">
-                    <h3 className="font-black text-sm sm:text-base text-slate-900 leading-tight break-words">{post.title}</h3>
-                    <p className="text-[11px] sm:text-xs text-slate-500 truncate">{post.author?.full_name || 'Membre'}{post.author?.english_level && ` · ${post.author.english_level}`} · {timeAgo(post.created_at)}</p>
+            return (
+              <div
+                key={post.id}
+                className={`p-3.5 sm:p-5 rounded-lg shadow-sm border ${
+                  post.post_type === 'official'
+                    ? 'border-red-200 bg-red-50/40'
+                    : 'bg-white border-slate-200'
+                }`}
+              >
+                <div className="flex items-start justify-between gap-2 mb-2">
+                  <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                    <div className="w-9 h-9 shrink-0 rounded-full bg-gradient-to-br from-red-500 to-rose-700 text-white flex items-center justify-center text-xs font-bold">
+                      {getInitials(post.author?.full_name)}
+                    </div>
+                    <div className="min-w-0">
+                      <h3 className="font-black text-sm sm:text-base text-slate-900 leading-tight break-words">
+                        {post.title}
+                      </h3>
+                      <p className="text-[11px] sm:text-xs text-slate-500 truncate">
+                        {post.author?.full_name || 'Membre'}
+                        {post.author?.english_level && ` · ${post.author.english_level}`} ·{' '}
+                        {timeAgo(post.created_at)}
+                      </p>
+                    </div>
                   </div>
+                  {(isOwner || canDelete) && !isEditing && (
+                    <div className="flex gap-1 shrink-0">
+                      {isOwner && (
+                        <button
+                          onClick={() => startEditPost(post)}
+                          className="text-xs bg-slate-100 hover:bg-slate-200 px-2 py-1 rounded"
+                        >
+                          <Pencil size={13} />
+                        </button>
+                      )}
+                      {canDelete && (
+                        <button
+                          onClick={() => handleDeletePost(post)}
+                          disabled={deletingPostId === post.id}
+                          className="text-xs bg-red-50 hover:bg-red-100 text-red-600 px-2 py-1 rounded disabled:opacity-50"
+                        >
+                          {deletingPostId === post.id ? '...' : <Trash2 size={13} />}
+                        </button>
+                      )}
+                    </div>
+                  )}
                 </div>
-                {(isOwner || canDelete) && !isEditing && (
-                  <div className="flex gap-1 shrink-0">
-                    {isOwner && (
-                      <button onClick={() => startEditPost(post)} className="text-xs bg-slate-100 hover:bg-slate-200 px-2 py-1 rounded"><Pencil size={13} /></button>
+
+                {isEditing ? (
+                  <div className="space-y-2 mb-3">
+                    <input
+                      type="text"
+                      value={editTitle}
+                      onChange={(e) => setEditTitle(e.target.value)}
+                      className="w-full p-2 border border-slate-200 rounded text-sm font-bold"
+                      required
+                    />
+                    <textarea
+                      value={editContent}
+                      onChange={(e) => setEditContent(e.target.value)}
+                      className="w-full p-2 border border-slate-200 rounded text-sm h-24 resize-none"
+                      required
+                    />
+                    <div className="flex gap-2">
+                      <button
+                        onClick={() => handleUpdatePost(post)}
+                        disabled={savingEdit}
+                        className="bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold px-3 py-1.5 rounded transition disabled:opacity-50"
+                      >
+                        {savingEdit ? '...' : 'Enregistrer'}
+                      </button>
+                      <button
+                        onClick={cancelEditPost}
+                        className="text-xs text-slate-500 px-3 py-1.5"
+                      >
+                        Annuler
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <p
+                    className="text-slate-700 text-sm whitespace-pre-wrap leading-relaxed mb-2 notranslate"
+                    translate="no"
+                  >
+                    {displayed}
+                  </p>
+                )}
+
+                {!isEditing && (
+                  <FacebookMediaGrid
+                    urls={postMediaUrls}
+                    onOpenLightbox={(images, index) => setLightbox({ images, index })}
+                  />
+                )}
+
+                <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-t border-slate-100 pt-2 mb-2 text-xs">
+                  <button
+                    onClick={() => handleTranslate(post.id, post.content)}
+                    disabled={isTranslating}
+                    className="text-red-600 font-semibold disabled:opacity-50 flex items-center gap-1"
+                  >
+                    <Languages size={13} />{' '}
+                    {isTranslating
+                      ? '...'
+                      : trans?.isTranslated
+                        ? "Voir l'original"
+                        : label}
+                  </button>
+                  <div className="flex items-center gap-3 text-slate-500">
+                    {post.likes_count > 0 && (
+                      <span className="flex items-center gap-1">
+                        <Heart size={12} className="fill-current text-red-500" /> {post.likes_count}
+                      </span>
                     )}
-                    {canDelete && (
-                      <button onClick={() => handleDeletePost(post)} disabled={deletingPostId === post.id} className="text-xs bg-red-50 hover:bg-red-100 text-red-600 px-2 py-1 rounded disabled:opacity-50">
-                        {deletingPostId === post.id ? '...' : <Trash2 size={13} />}
+                    {comments.length > 0 && (
+                      <button
+                        onClick={() =>
+                          setExpandedComments((p) => {
+                            const n = new Set(p);
+                            n.has(post.id) ? n.delete(post.id) : n.add(post.id);
+                            return n;
+                          })
+                        }
+                        className="hover:underline"
+                      >
+                        {comments.length} commentaire(s)
                       </button>
                     )}
                   </div>
+                </div>
+
+                <div className="flex border-t border-b border-slate-100 py-1 mb-2">
+                  <button
+                    onClick={() => handleLike(post.id)}
+                    disabled={likingId === post.id}
+                    className={`flex-1 text-xs font-bold py-1.5 rounded hover:bg-slate-50 flex items-center justify-center gap-1.5 ${
+                      isLiked ? 'text-red-600' : 'text-slate-500'
+                    }`}
+                  >
+                    <Heart size={14} className={isLiked ? 'fill-current' : ''} />{' '}
+                    {isLiked ? 'Aimé' : "J'aime"}
+                  </button>
+                </div>
+
+                {comments.length > 2 && !expanded && (
+                  <button
+                    onClick={() => setExpandedComments((p) => new Set(p).add(post.id))}
+                    className="text-xs text-slate-400 hover:underline mb-2 block"
+                  >
+                    Voir les {comments.length - 2} autres commentaires
+                  </button>
+                )}
+                {visibleComments.map((c) => (
+                  <CommentItem key={c.id} c={c} onLike={likeComment} />
+                ))}
+
+                {isAuthenticated ? (
+                  <form
+                    onSubmit={(e) => handleAddComment(post.id, e)}
+                    className="flex gap-2 mt-2 items-center"
+                  >
+                    <div className="w-7 h-7 shrink-0 rounded-full bg-slate-200" />
+                    <input
+                      type="text"
+                      placeholder="Écrire un commentaire..."
+                      value={commentInputs[post.id] || ''}
+                      onChange={(e) =>
+                        setCommentInputs((prev) => ({ ...prev, [post.id]: e.target.value }))
+                      }
+                      className="flex-1 min-w-0 p-1.5 text-xs border border-slate-200 rounded-full bg-slate-50 focus:outline-none"
+                    />
+                    <button
+                      type="submit"
+                      disabled={submittingCommentId === post.id}
+                      className="shrink-0 text-red-600 text-xs font-bold px-2"
+                    >
+                      {submittingCommentId === post.id ? '...' : 'Envoyer'}
+                    </button>
+                  </form>
+                ) : (
+                  <button
+                    onClick={onRequestLogin}
+                    className="text-xs text-red-600 hover:underline flex items-center gap-1"
+                  >
+                    <Lock size={11} /> Connecte-toi pour commenter
+                  </button>
                 )}
               </div>
-
-              {isEditing ? (
-                <div className="space-y-2 mb-3">
-                  <input type="text" value={editTitle} onChange={(e) => setEditTitle(e.target.value)}
-                    className="w-full p-2 border border-slate-200 rounded text-sm font-bold" required />
-                  <textarea value={editContent} onChange={(e) => setEditContent(e.target.value)}
-                    className="w-full p-2 border border-slate-200 rounded text-sm h-24 resize-none" required />
-                  <div className="flex gap-2">
-                    <button onClick={() => handleUpdatePost(post)} disabled={savingEdit}
-                      className="bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold px-3 py-1.5 rounded transition disabled:opacity-50">
-                      {savingEdit ? '...' : 'Enregistrer'}
-                    </button>
-                    <button onClick={cancelEditPost} className="text-xs text-slate-500 px-3 py-1.5">Annuler</button>
-                  </div>
-                </div>
-              ) : (
-                <p className="text-slate-700 text-sm whitespace-pre-wrap leading-relaxed mb-2 notranslate" translate="no">{displayed}</p>
-              )}
-
-              {post.image_url && !isEditing && (
-                <div className="mb-3">
-                  {post.image_url.match(/\.(jpeg|jpg|gif|png|webp)$/i) && <img src={post.image_url} alt="" className="rounded-lg max-h-72 object-cover w-full border border-slate-200" />}
-                  {post.image_url.match(/\.(mp3|wav|ogg|m4a)$/i) && <audio controls className="w-full mt-2"><source src={post.image_url} /></audio>}
-                  {post.image_url.match(/\.(mp4|webm)$/i) && <video controls className="rounded-lg max-h-72 w-full mt-2 border border-slate-200"><source src={post.image_url} /></video>}
-                </div>
-              )}
-
-              <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-t border-slate-100 pt-2 mb-2 text-xs">
-                <button onClick={() => handleTranslate(post.id, post.content)} disabled={isTranslating} className="text-red-600 font-semibold disabled:opacity-50 flex items-center gap-1">
-                  <Languages size={13} /> {isTranslating ? "..." : (trans?.isTranslated ? "Voir l'original" : label)}
-                </button>
-                <div className="flex items-center gap-3 text-slate-500">
-                  {post.likes_count > 0 && <span className="flex items-center gap-1"><Heart size={12} className="fill-current text-red-500" /> {post.likes_count}</span>}
-                  {comments.length > 0 && <button onClick={() => setExpandedComments(p => { const n=new Set(p); n.has(post.id)?n.delete(post.id):n.add(post.id); return n; })} className="hover:underline">{comments.length} commentaire(s)</button>}
-                </div>
-              </div>
-
-              <div className="flex border-t border-b border-slate-100 py-1 mb-2">
-                <button onClick={() => handleLike(post.id)} disabled={likingId === post.id} className={`flex-1 text-xs font-bold py-1.5 rounded hover:bg-slate-50 flex items-center justify-center gap-1.5 ${isLiked ? 'text-red-600' : 'text-slate-500'}`}>
-                  <Heart size={14} className={isLiked ? 'fill-current' : ''} /> {isLiked ? 'Aimé' : "J'aime"}
-                </button>
-              </div>
-
-              {comments.length > 2 && !expanded && (
-                <button onClick={() => setExpandedComments(p => new Set(p).add(post.id))} className="text-xs text-slate-400 hover:underline mb-2 block">
-                  Voir les {comments.length - 2} autres commentaires
-                </button>
-              )}
-              {visibleComments.map(c => <CommentItem key={c.id} c={c} onLike={likeComment} />)}
-
-              {isAuthenticated ? (
-                <form onSubmit={(e) => handleAddComment(post.id, e)} className="flex gap-2 mt-2 items-center">
-                  <div className="w-7 h-7 shrink-0 rounded-full bg-slate-200"></div>
-                  <input type="text" placeholder="Écrire un commentaire..." value={commentInputs[post.id] || ''} onChange={(e)=>setCommentInputs(prev => ({ ...prev, [post.id]: e.target.value }))} className="flex-1 min-w-0 p-1.5 text-xs border border-slate-200 rounded-full bg-slate-50 focus:outline-none" />
-                  <button type="submit" disabled={submittingCommentId === post.id} className="shrink-0 text-red-600 text-xs font-bold px-2">{submittingCommentId === post.id ? '...' : 'Envoyer'}</button>
-                </form>
-              ) : (
-                <button onClick={onRequestLogin} className="text-xs text-red-600 hover:underline flex items-center gap-1"><Lock size={11} /> Connecte-toi pour commenter</button>
-              )}
-            </div>
-          );
-        })}
+            );
+          })
+        )}
       </div>
+
+      {lightbox && (
+        <div
+          onClick={() => setLightbox(null)}
+          className="fixed inset-0 z-50 bg-slate-950/85 flex items-center justify-center p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="relative max-w-4xl w-full bg-slate-900 rounded-xl p-3 sm:p-4 border border-slate-700"
+          >
+            <button
+              onClick={() => setLightbox(null)}
+              className="absolute top-3 right-3 w-8 h-8 rounded-full bg-slate-800 hover:bg-slate-700 text-white flex items-center justify-center"
+            >
+              <X size={16} />
+            </button>
+            <img
+              src={lightbox.images[lightbox.index]}
+              alt="Agrandissement"
+              className="w-full max-h-[75vh] object-contain rounded-lg"
+            />
+            {lightbox.images.length > 1 && (
+              <div className="flex items-center justify-between mt-3 text-xs text-slate-300">
+                <button
+                  onClick={() =>
+                    setLightbox((prev) => ({
+                      ...prev,
+                      index: (prev.index - 1 + prev.images.length) % prev.images.length,
+                    }))
+                  }
+                  className="px-3 py-1.5 rounded bg-slate-800 hover:bg-slate-700 font-semibold"
+                >
+                  Précédente
+                </button>
+                <span>
+                  {lightbox.index + 1} / {lightbox.images.length}
+                </span>
+                <button
+                  onClick={() =>
+                    setLightbox((prev) => ({
+                      ...prev,
+                      index: (prev.index + 1) % prev.images.length,
+                    }))
+                  }
+                  className="px-3 py-1.5 rounded bg-slate-800 hover:bg-slate-700 font-semibold"
+                >
+                  Suivante
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 }
