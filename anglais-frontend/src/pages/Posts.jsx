@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
-import { Pencil, Trash2, Languages, Heart, Lock, X, ImagePlus } from 'lucide-react';
+import { Pencil, Trash2, Languages, Heart, Lock, X, ImagePlus, Plus } from 'lucide-react';
 import { API_BASE_URL } from '../config';
 
 const detectLanguage = (t) =>
@@ -35,7 +35,7 @@ const isImageUrl = (url = '') => /\.(jpeg|jpg|gif|png|webp)(\?.*)?$/i.test(url);
 const isAudioUrl = (url = '') => /\.(mp3|wav|ogg|m4a)(\?.*)?$/i.test(url);
 const isVideoUrl = (url = '') => /\.(mp4|webm)(\?.*)?$/i.test(url);
 
-// Récupère toutes les médias d'une publication sans casser les anciens posts qui n'ont que image_url
+// Récupère tous les médias d'une publication sans casser les anciens posts qui n'ont que image_url
 const extractPostMedia = (post) => {
   const rawList = Array.isArray(post.media_urls)
     ? post.media_urls
@@ -134,14 +134,14 @@ function FacebookMediaGrid({ urls, onOpenLightbox }) {
 
       {images.length >= 4 && (
         <div className="grid grid-cols-2 gap-1.5 rounded-lg overflow-hidden h-72">
-          {images.slice(0, 4).map((url, idx) => (
+          {images.slice(0, 4).map((url, idx) =>
             renderImageTile(
               url,
               idx,
               'h-full w-full',
               idx === 3 && images.length > 4 ? images.length - 4 : 0
             )
-          ))}
+          )}
         </div>
       )}
 
@@ -165,6 +165,7 @@ function FacebookMediaGrid({ urls, onOpenLightbox }) {
 
 export default function Posts({ activeTab, isAuthenticated, onRequestLogin }) {
   const [posts, setPosts] = useState([]);
+  const [isFormOpen, setIsFormOpen] = useState(false);
   const [title, setTitle] = useState('');
   const [content, setContent] = useState('');
   const [postType, setPostType] = useState(activeTab === 'official' ? 'official' : 'community');
@@ -335,6 +336,7 @@ export default function Posts({ activeTab, isAuthenticated, onRequestLogin }) {
       setTitle('');
       setContent('');
       clearSelectedMedia();
+      setIsFormOpen(false);
       fetchPosts();
     } catch (e) {
       setError(e.message);
@@ -498,101 +500,134 @@ export default function Posts({ activeTab, isAuthenticated, onRequestLogin }) {
     }).catch(() => {});
   };
 
+  const activeLightboxImage =
+    lightbox?.images?.[lightbox.index] || null;
+
   return (
     <div className="space-y-6 sm:space-y-8">
       {isAuthenticated ? (
-        <div className="bg-white p-4 sm:p-6 rounded-lg shadow-sm border border-slate-200">
-          <h2 className="text-base sm:text-lg font-bold mb-4 text-slate-900">Créer une publication</h2>
-          {error && (
-            <div className="mb-4 p-3 bg-red-50 border border-red-200 text-red-600 text-sm rounded">
-              {error}
-            </div>
-          )}
-          <form onSubmit={handleCreatePost} className="space-y-3 sm:space-y-4">
-            <input
-              type="text"
-              placeholder="Titre..."
-              value={title}
-              onChange={(e) => setTitle(e.target.value)}
-              className="w-full p-2.5 border border-slate-200 rounded text-sm focus:outline-none focus:ring-2 focus:ring-red-500"
-              required
-            />
-            <textarea
-              placeholder="Message..."
-              value={content}
-              onChange={(e) => setContent(e.target.value)}
-              className="w-full p-2.5 border border-slate-200 rounded text-sm h-24 focus:outline-none focus:ring-2 focus:ring-red-500 resize-none"
-              required
-            />
-
+        <div className="bg-white p-4 sm:p-5 rounded-xl shadow-sm border border-slate-200">
+          <div className="flex items-center justify-between gap-3">
             <div>
-              <label className="flex items-center justify-between text-sm font-medium text-slate-700 mb-1.5">
-                <span className="flex items-center gap-1.5">
-                  <ImagePlus size={16} className="text-red-600" />
-                  Photos / Médias (plusieurs photos autorisées)
-                </span>
-                {mediaItems.length > 0 && (
-                  <span className="text-xs text-slate-500">{mediaItems.length} sélectionné(s)</span>
-                )}
-              </label>
-              <input
-                type="file"
-                accept="image/*,audio/*,video/*"
-                multiple
-                onChange={handleFilesSelected}
-                className="w-full text-xs sm:text-sm text-slate-500 file:mr-3 sm:file:mr-4 file:py-2 file:px-3 sm:file:px-4 file:rounded file:border-0 file:text-xs sm:file:text-sm file:font-semibold file:bg-red-50 file:text-red-700 hover:file:bg-red-100"
-              />
+              <h2 className="text-base sm:text-lg font-bold text-slate-900">Fil de publication</h2>
+              <p className="text-xs text-slate-500">
+                Partage une annonce, un débat ou un média avec le club.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setError('');
+                setIsFormOpen((prev) => !prev);
+              }}
+              className="inline-flex items-center gap-1.5 bg-red-600 hover:bg-red-700 text-white font-bold px-4 py-2 rounded-lg text-xs sm:text-sm transition shrink-0"
+            >
+              {isFormOpen ? (
+                <>
+                  <X size={15} /> Fermer
+                </>
+              ) : (
+                <>
+                  <Plus size={15} /> Publier
+                </>
+              )}
+            </button>
+          </div>
 
-              {mediaItems.length > 0 && (
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 mt-3">
-                  {mediaItems.map((item, idx) => (
-                    <div
-                      key={item.previewUrl}
-                      className="relative rounded-lg overflow-hidden border border-slate-200 bg-slate-50 aspect-square flex items-center justify-center"
-                    >
-                      {item.isImage ? (
-                        <img
-                          src={item.previewUrl}
-                          alt={`Aperçu ${idx + 1}`}
-                          className="w-full h-full object-cover"
-                        />
-                      ) : (
-                        <span className="text-xs text-slate-600 px-2 text-center break-all">
-                          {item.file.name}
-                        </span>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => removeSelectedMedia(idx)}
-                        title="Retirer ce média"
-                        className="absolute top-1.5 right-1.5 w-6 h-6 rounded-full bg-slate-900/75 hover:bg-slate-900 text-white flex items-center justify-center"
-                      >
-                        <X size={13} />
-                      </button>
-                    </div>
-                  ))}
+          {isFormOpen && (
+            <div className="mt-4 pt-4 border-t border-slate-100">
+              {error && (
+                <div className="mb-4 p-3 bg-red-50 border border-red-200 text-red-600 text-sm rounded">
+                  {error}
                 </div>
               )}
-            </div>
+              <form onSubmit={handleCreatePost} className="space-y-3 sm:space-y-4">
+                <input
+                  type="text"
+                  placeholder="Titre..."
+                  value={title}
+                  onChange={(e) => setTitle(e.target.value)}
+                  className="w-full p-2.5 border border-slate-200 rounded text-sm focus:outline-none focus:ring-2 focus:ring-red-500"
+                  required
+                />
+                <textarea
+                  placeholder="Message..."
+                  value={content}
+                  onChange={(e) => setContent(e.target.value)}
+                  className="w-full p-2.5 border border-slate-200 rounded text-sm h-24 focus:outline-none focus:ring-2 focus:ring-red-500 resize-none"
+                  required
+                />
 
-            <div className="flex flex-col sm:flex-row gap-3 sm:gap-4 sm:items-center">
-              <select
-                value={postType}
-                onChange={(e) => setPostType(e.target.value)}
-                className="w-full sm:w-auto p-2 border border-slate-200 rounded text-sm bg-white"
-              >
-                <option value="community">Fil de la Communauté</option>
-                <option value="official">Annonce Officielle</option>
-              </select>
-              <button
-                type="submit"
-                disabled={creatingPost}
-                className="w-full sm:w-auto bg-red-600 hover:bg-red-700 text-white font-bold px-5 py-2 rounded text-sm disabled:opacity-50"
-              >
-                {creatingPost ? 'Publication...' : 'Publier'}
-              </button>
+                <div>
+                  <label className="flex items-center justify-between text-sm font-medium text-slate-700 mb-1.5">
+                    <span className="flex items-center gap-1.5">
+                      <ImagePlus size={16} className="text-red-600" />
+                      Photos / Médias (plusieurs photos autorisées)
+                    </span>
+                    {mediaItems.length > 0 && (
+                      <span className="text-xs text-slate-500">{mediaItems.length} sélectionné(s)</span>
+                    )}
+                  </label>
+                  <input
+                    type="file"
+                    accept="image/*,audio/*,video/*"
+                    multiple
+                    onChange={handleFilesSelected}
+                    className="w-full text-xs sm:text-sm text-slate-500 file:mr-3 sm:file:mr-4 file:py-2 file:px-3 sm:file:px-4 file:rounded file:border-0 file:text-xs sm:file:text-sm file:font-semibold file:bg-red-50 file:text-red-700 hover:file:bg-red-100"
+                  />
+
+                  {mediaItems.length > 0 && (
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 mt-3">
+                      {mediaItems.map((item, idx) => (
+                        <div
+                          key={item.previewUrl}
+                          className="relative rounded-lg overflow-hidden border border-slate-200 bg-slate-50 aspect-square flex items-center justify-center"
+                        >
+                          {item.isImage ? (
+                            <img
+                              src={item.previewUrl}
+                              alt={`Aperçu ${idx + 1}`}
+                              className="w-full h-full object-cover"
+                            />
+                          ) : (
+                            <span className="text-xs text-slate-600 px-2 text-center break-all">
+                              {item.file.name}
+                            </span>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => removeSelectedMedia(idx)}
+                            title="Retirer ce média"
+                            className="absolute top-1.5 right-1.5 w-6 h-6 rounded-full bg-slate-900/75 hover:bg-slate-900 text-white flex items-center justify-center"
+                          >
+                            <X size={13} />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                <div className="flex flex-col sm:flex-row gap-3 sm:gap-4 sm:items-center">
+                  <select
+                    value={postType}
+                    onChange={(e) => setPostType(e.target.value)}
+                    className="w-full sm:w-auto p-2 border border-slate-200 rounded text-sm bg-white"
+                  >
+                    <option value="community">Fil de la Communauté</option>
+                    <option value="official">Annonce Officielle</option>
+                  </select>
+                  <button
+                    type="submit"
+                    disabled={creatingPost}
+                    className="w-full sm:w-auto bg-red-600 hover:bg-red-700 text-white font-bold px-5 py-2 rounded text-sm disabled:opacity-50"
+                  >
+                    {creatingPost ? 'Publication...' : 'Valider la publication'}
+                  </button>
+                </div>
+              </form>
             </div>
-          </form>
+          )}
         </div>
       ) : (
         <div className="bg-white p-6 rounded-lg shadow-sm border border-slate-200 text-center">
@@ -831,7 +866,7 @@ export default function Posts({ activeTab, isAuthenticated, onRequestLogin }) {
         )}
       </div>
 
-      {lightbox && (
+      {lightbox && activeLightboxImage && (
         <div
           onClick={() => setLightbox(null)}
           className="fixed inset-0 z-50 bg-slate-950/85 flex items-center justify-center p-4"
@@ -841,19 +876,26 @@ export default function Posts({ activeTab, isAuthenticated, onRequestLogin }) {
             className="relative max-w-4xl w-full bg-slate-900 rounded-xl p-3 sm:p-4 border border-slate-700"
           >
             <button
+              type="button"
               onClick={() => setLightbox(null)}
-              className="absolute top-3 right-3 w-8 h-8 rounded-full bg-slate-800 hover:bg-slate-700 text-white flex items-center justify-center"
+              aria-label="Fermer l'aperçu"
+              className="absolute top-3 right-3 z-10 w-8 h-8 rounded-full bg-slate-800 hover:bg-slate-700 text-white flex items-center justify-center"
             >
               <X size={16} />
             </button>
-            <img
-              src={lightbox.images[lightbox.index]}
-              alt="Agrandissement"
-              className="w-full max-h-[75vh] object-contain rounded-lg"
-            />
+
+            <div className="flex items-center justify-center max-h-[75vh] overflow-hidden rounded-lg">
+              <img
+                src={activeLightboxImage}
+                alt={`Aperçu ${lightbox.index + 1}`}
+                className="max-h-[75vh] w-auto object-contain"
+              />
+            </div>
+
             {lightbox.images.length > 1 && (
               <div className="flex items-center justify-between mt-3 text-xs text-slate-300">
                 <button
+                  type="button"
                   onClick={() =>
                     setLightbox((prev) => ({
                       ...prev,
@@ -862,12 +904,13 @@ export default function Posts({ activeTab, isAuthenticated, onRequestLogin }) {
                   }
                   className="px-3 py-1.5 rounded bg-slate-800 hover:bg-slate-700 font-semibold"
                 >
-                  Précédente
+                  Précédent
                 </button>
                 <span>
                   {lightbox.index + 1} / {lightbox.images.length}
                 </span>
                 <button
+                  type="button"
                   onClick={() =>
                     setLightbox((prev) => ({
                       ...prev,
@@ -876,7 +919,7 @@ export default function Posts({ activeTab, isAuthenticated, onRequestLogin }) {
                   }
                   className="px-3 py-1.5 rounded bg-slate-800 hover:bg-slate-700 font-semibold"
                 >
-                  Suivante
+                  Suivant
                 </button>
               </div>
             )}
