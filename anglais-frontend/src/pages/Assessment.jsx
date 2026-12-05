@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
-import { ExternalLink, CheckCircle2, ClipboardCheck, AlertTriangle, Sparkles } from 'lucide-react';
+import { ExternalLink, CheckCircle2, ClipboardCheck, AlertTriangle, Sparkles, Lock } from 'lucide-react';
 import { API_BASE_URL } from '../config';
 
 const LEVELS = ['A1', 'A2', 'B1', 'B2', 'C1', 'C2'];
@@ -41,9 +41,9 @@ function detectLevelFromText(input) {
 export default function Assessment() {
   const [testUrl, setTestUrl] = useState(FALLBACK_TEST_URL);
   const [currentLevel, setCurrentLevel] = useState('A1');
-  const [selectedLevel, setSelectedLevel] = useState('A1');
   const [rawResultInput, setRawResultInput] = useState('');
   const [detectedLevel, setDetectedLevel] = useState(null);
+  const [isLocked, setIsLocked] = useState(false);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [updatedInfo, setUpdatedInfo] = useState(null);
@@ -71,7 +71,7 @@ export default function Assessment() {
   }, []);
 
   const applyLevelAutomatically = useCallback(async (targetLevel, source = 'nivelo_auto') => {
-    if (!LEVELS.includes(targetLevel)) return;
+    if (!LEVELS.includes(targetLevel) || isLocked) return;
     setError('');
     setSaving(true);
     try {
@@ -86,19 +86,20 @@ export default function Assessment() {
       const refreshedUser = await refreshCurrentUser();
       const finalLevel = refreshedUser?.english_level || data.english_level || targetLevel;
       setCurrentLevel(finalLevel);
-      setSelectedLevel(finalLevel);
+      setDetectedLevel(finalLevel);
+      setIsLocked(true);
       lastAutoAppliedRef.current = finalLevel;
       setUpdatedInfo({
         level: finalLevel,
         section: refreshedUser?.section ?? data.section ?? null,
-        message: data.message || 'Ton niveau a été mis à jour automatiquement.',
+        message: data.message || 'Ton niveau a été détecté et verrouillé automatiquement.',
       });
     } catch (err) {
       setError(err.message);
     } finally {
       setSaving(false);
     }
-  }, [refreshCurrentUser]);
+  }, [isLocked, refreshCurrentUser]);
 
   useEffect(() => {
     const loadConfig = async () => {
@@ -111,15 +112,16 @@ export default function Assessment() {
           if (cfg.test_url) setTestUrl(cfg.test_url);
           if (cfg.current_level) {
             setCurrentLevel(cfg.current_level);
-            setSelectedLevel(cfg.current_level);
             lastAutoAppliedRef.current = cfg.current_level;
+          }
+          if (cfg.is_assessed || cfg.locked) {
+            setIsLocked(true);
           }
           return;
         }
         const me = await refreshCurrentUser();
         if (me?.english_level) {
           setCurrentLevel(me.english_level);
-          setSelectedLevel(me.english_level);
           lastAutoAppliedRef.current = me.english_level;
         }
       } catch {
@@ -132,14 +134,14 @@ export default function Assessment() {
     loadConfig();
   }, [refreshCurrentUser]);
 
-  // Détection automatique dès que l'utilisateur saisit ou colle le résultat Nivelo (ex: "A2-B1" / "Most likely: A2")
+  // Détection et enregistrement automatiques dès qu'un niveau valide apparaît dans le résultat collé
   const handleResultTextChange = (value) => {
+    if (isLocked) return;
     setRawResultInput(value);
     const found = detectLevelFromText(value);
     setDetectedLevel(found);
 
-    if (found && found !== lastAutoAppliedRef.current && !saving) {
-      setSelectedLevel(found);
+    if (found && !saving) {
       applyLevelAutomatically(found, 'nivelo_detected');
     }
   };
@@ -150,7 +152,7 @@ export default function Assessment() {
       if (document.visibilityState === 'hidden') return;
       if (!openedExternalRef.current) return;
 
-      const candidate = detectedLevel || (selectedLevel !== currentLevel ? selectedLevel : null);
+      const candidate = !isLocked ? detectedLevel : null;
       if (candidate && candidate !== lastAutoAppliedRef.current && !saving) {
         await applyLevelAutomatically(candidate, 'nivelo_return');
       } else {
@@ -164,14 +166,7 @@ export default function Assessment() {
       window.removeEventListener('focus', handleReturnToApp);
       document.removeEventListener('visibilitychange', handleReturnToApp);
     };
-  }, [applyLevelAutomatically, currentLevel, detectedLevel, refreshCurrentUser, saving, selectedLevel]);
-
-  const handleManualLevelSelect = async (newLvl) => {
-    setSelectedLevel(newLvl);
-    if (newLvl !== lastAutoAppliedRef.current && !saving) {
-      await applyLevelAutomatically(newLvl, 'manual_select');
-    }
-  };
+  }, [applyLevelAutomatically, detectedLevel, isLocked, refreshCurrentUser, saving]);
 
   if (loading) {
     return <p className="text-center text-slate-500 py-10">Chargement...</p>;
@@ -184,12 +179,13 @@ export default function Assessment() {
           <h2 className="text-lg sm:text-xl font-bold text-slate-900 flex items-center gap-2">
             <ClipboardCheck size={20} /> Évaluation de niveau d'anglais
           </h2>
-          <span className="text-xs font-bold px-3 py-1 rounded-full bg-slate-100 text-slate-800 border border-slate-200">
+          <span className="text-xs font-bold px-3 py-1 rounded-full bg-slate-100 text-slate-800 border border-slate-200 inline-flex items-center gap-1.5">
             Niveau actuel : {currentLevel}
+            {isLocked && <Lock size={12} className="text-slate-600" />}
           </span>
         </div>
         <p className="text-sm text-slate-500">
-          Passe ton test sur Nivelo, puis colle ou indique ton résultat : ton niveau, ta section et ton CV sont mis à jour automatiquement.
+          Passe ton test sur Nivelo, puis colle ton résultat : ton niveau est détecté automatiquement et ne peut pas être modifié manuellement.
         </p>
       </div>
 
@@ -198,7 +194,7 @@ export default function Assessment() {
           <div>
             <p className="text-xs font-semibold uppercase text-slate-500">Étape 1 — Test externe Nivelo</p>
             <p className="text-sm font-medium text-slate-800 mt-0.5">
-              Ouvre Nivelo pour passer le test, puis reviens ici pour enregistrer automatiquement ton niveau.
+              Ouvre Nivelo pour passer le test, puis reviens ici coller ton résultat.
             </p>
           </div>
           <a
@@ -222,7 +218,7 @@ export default function Assessment() {
         {saving && (
           <div className="p-3 bg-blue-50 border border-blue-200 text-blue-800 text-xs sm:text-sm rounded-lg flex items-center gap-2">
             <Sparkles size={16} className="shrink-0" />
-            <span>Mise à jour automatique de ton niveau et de ton CV en cours...</span>
+            <span>Détection et verrouillage automatique de ton niveau en cours...</span>
           </div>
         )}
 
@@ -233,48 +229,35 @@ export default function Assessment() {
               {updatedInfo.message}
             </p>
             <p className="text-xs text-emerald-800">
-              Niveau actif sur ton profil et ton CV : <strong>{updatedInfo.level}</strong>
+              Niveau enregistré et verrouillé : <strong>{updatedInfo.level}</strong>
               {updatedInfo.section ? ` · Section : ${updatedInfo.section}` : ''}
             </p>
           </div>
         )}
 
-        <div className="space-y-4 pt-1">
-          <div>
-            <label htmlFor="nivelo-result-input" className="block text-xs font-semibold uppercase text-slate-600 mb-1.5">
-              Étape 2 — Détection automatique (colle ton résultat Nivelo, ex. « A2-B1 — Most likely: A2 »)
-            </label>
-            <input
-              id="nivelo-result-input"
-              type="text"
-              value={rawResultInput}
-              onChange={(e) => handleResultTextChange(e.target.value)}
-              placeholder="Ex: A2-B1 — Most likely: A2"
-              className="w-full p-2.5 border border-slate-300 rounded-lg text-sm bg-white text-slate-900 focus:outline-none focus:ring-2 focus:ring-red-500"
-            />
-            {detectedLevel && (
-              <p className="text-xs text-emerald-700 mt-1.5 font-medium">
-                Niveau détecté et synchronisé : <strong>{detectedLevel}</strong>
-              </p>
-            )}
-          </div>
-
-          <div>
-            <label htmlFor="level-select" className="block text-xs font-semibold uppercase text-slate-600 mb-1.5">
-              Ou sélectionne directement ton niveau (mise à jour immédiate)
-            </label>
-            <select
-              id="level-select"
-              value={selectedLevel}
-              disabled={saving}
-              onChange={(e) => handleManualLevelSelect(e.target.value)}
-              className="w-full p-2.5 border border-slate-300 rounded-lg text-sm font-semibold bg-white text-slate-900 focus:outline-none focus:ring-2 focus:ring-red-500 disabled:opacity-50"
-            >
-              {LEVELS.map((lvl) => (
-                <option key={lvl} value={lvl}>{lvl}</option>
-              ))}
-            </select>
-          </div>
+        <div className="pt-1">
+          <label htmlFor="nivelo-result-input" className="block text-xs font-semibold uppercase text-slate-600 mb-1.5">
+            Étape 2 — Résultat Nivelo (détection automatique, ex. « A2-B1 — Most likely: A2 »)
+          </label>
+          <input
+            id="nivelo-result-input"
+            type="text"
+            value={rawResultInput}
+            disabled={isLocked || saving}
+            onChange={(e) => handleResultTextChange(e.target.value)}
+            placeholder={isLocked ? `Niveau verrouillé (${currentLevel})` : 'Ex: A2-B1 — Most likely: A2'}
+            className="w-full p-2.5 border border-slate-300 rounded-lg text-sm bg-white text-slate-900 focus:outline-none focus:ring-2 focus:ring-red-500 disabled:bg-slate-100 disabled:text-slate-500"
+          />
+          {detectedLevel && (
+            <p className="text-xs text-emerald-700 mt-1.5 font-medium">
+              Niveau détecté : <strong>{detectedLevel}</strong>
+            </p>
+          )}
+          {isLocked && (
+            <p className="text-xs text-slate-500 mt-2 flex items-center gap-1.5">
+              <Lock size={13} /> Ton niveau est verrouillé après détection automatique et ne peut pas être changé manuellement.
+            </p>
+          )}
         </div>
       </div>
     </div>

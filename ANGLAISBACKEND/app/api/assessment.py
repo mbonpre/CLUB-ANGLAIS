@@ -87,10 +87,10 @@ def _normalize_level(raw_value: str) -> str:
     normalized_pair = cleaned.replace("/", "-")
     pair_match = re.search(r"\b(A1|A2|B1|B2|C1|C2)\s*-\s*(A1|A2|B1|B2|C1|C2)\b", normalized_pair)
     if pair_match:
-        pair_key = f"{pair_match.group(1)}-{pair_match.group(2)}"
+        pair_key = f"{pair_match[1]}-{pair_match[2]}"
         if pair_key in LEVEL_ALIASES:
             return LEVEL_ALIASES[pair_key]
-        return pair_match.group(1)
+        return pair_match[1]
 
     if normalized_pair in LEVEL_ALIASES:
         return LEVEL_ALIASES[normalized_pair]
@@ -100,6 +100,11 @@ def _normalize_level(raw_value: str) -> str:
         return single_match.group(1)
 
     raise HTTPException(status_code=400, detail="Niveau invalide (A1 à C2).")
+
+
+def _has_recorded_level(db: Session, user_id: int) -> bool:
+    """Indique si un niveau a déjà été enregistré dans l'historique de l'utilisateur."""
+    return db.query(LevelHistory.id).filter(LevelHistory.user_id == user_id).first() is not None
 
 
 def _apply_user_level(db: Session, user: User, new_level: str) -> bool:
@@ -119,12 +124,17 @@ def _apply_user_level(db: Session, user: User, new_level: str) -> bool:
 # --- Lien externe & mise à jour automatique du niveau (membre) ---
 
 @router.get("/config")
-def get_assessment_config(current_user: User = Depends(get_current_user)):
+def get_assessment_config(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
     test_url = os.getenv("LEVEL_TEST_URL", DEFAULT_TEST_URL).strip() or DEFAULT_TEST_URL
+    is_locked = _has_recorded_level(db, current_user.id)
     return {
         "test_url": test_url,
         "levels": LEVEL_ORDER,
         "current_level": current_user.english_level or "A1",
+        "is_locked": is_locked,
     }
 
 
@@ -134,14 +144,22 @@ def set_user_level(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    """Applique immédiatement le niveau obtenu après le test externe et met à jour l'historique."""
+    """Applique une seule fois le niveau obtenu après le test externe puis le verrouille."""
+    is_privileged = current_user.role in [UserRole.ADMIN, UserRole.COMMUNITY_MANAGER]
+    if not is_privileged and _has_recorded_level(db, current_user.id):
+        raise HTTPException(
+            status_code=403,
+            detail="Ton niveau a déjà été enregistré et verrouillé. Contacte un administrateur si nécessaire.",
+        )
+
     changed = _apply_user_level(db, current_user, data.level)
     db.commit()
     db.refresh(current_user)
 
     return {
-        "message": "Niveau mis à jour automatiquement." if changed else "Niveau déjà à jour.",
+        "message": "Niveau détecté et verrouillé automatiquement." if changed else "Niveau déjà à jour et verrouillé.",
         "changed": changed,
+        "is_locked": True,
         "english_level": current_user.english_level,
         "section": current_user.section.value if current_user.section else None,
         "user": {
