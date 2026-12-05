@@ -1,14 +1,29 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
-import { ExternalLink, CheckCircle2, ClipboardCheck, AlertTriangle, Sparkles, Lock, Upload } from 'lucide-react';
+import { ExternalLink, CheckCircle2, ClipboardCheck, AlertTriangle, Sparkles, Lock, Upload, CalendarClock } from 'lucide-react';
 import { API_BASE_URL } from '../config';
 
 const FALLBACK_TEST_URL = import.meta.env.VITE_LEVEL_TEST_URL || 'https://getnivelo.com';
+
+function formatAllowedDate(isoDate) {
+  if (!isoDate) return null;
+  const parsed = new Date(isoDate);
+  if (Number.isNaN(parsed.getTime())) return null;
+  return parsed.toLocaleString('fr-FR', {
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
 
 export default function Assessment() {
   const [testUrl, setTestUrl] = useState(FALLBACK_TEST_URL);
   const [currentLevel, setCurrentLevel] = useState('A1');
   const [detectedLevel, setDetectedLevel] = useState(null);
   const [isLocked, setIsLocked] = useState(false);
+  const [nextAllowedAt, setNextAllowedAt] = useState(null);
+  const [cooldownDays, setCooldownDays] = useState(30);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [updatedInfo, setUpdatedInfo] = useState(null);
@@ -42,9 +57,11 @@ export default function Assessment() {
           if (cfg.current_level) {
             setCurrentLevel(cfg.current_level);
           }
-          if (cfg.is_locked || cfg.is_assessed || cfg.locked) {
-            setIsLocked(true);
+          if (typeof cfg.cooldown_days === 'number') {
+            setCooldownDays(cfg.cooldown_days);
           }
+          setNextAllowedAt(cfg.next_allowed_at || null);
+          setIsLocked(Boolean(cfg.is_locked ?? cfg.is_assessed ?? cfg.locked));
           return;
         }
         const me = await refreshCurrentUser();
@@ -104,16 +121,19 @@ export default function Assessment() {
 
       const refreshedUser = await refreshCurrentUser();
       const finalLevel = refreshedUser?.english_level || data.english_level || data.detected_level;
+      const days = typeof data.cooldown_days === 'number' ? data.cooldown_days : cooldownDays;
 
       setCurrentLevel(finalLevel);
       setDetectedLevel(data.detected_level || finalLevel);
+      setCooldownDays(days);
+      setNextAllowedAt(data.next_allowed_at || null);
       setIsLocked(Boolean(data.is_locked ?? true));
       setUpdatedInfo({
         level: finalLevel,
         section: refreshedUser?.section ?? data.section ?? null,
         message:
           data.message ||
-          "Capture lue, niveau mis à jour et verrouillé automatiquement. L'image a été supprimée.",
+          `Capture lue, niveau mis à jour et verrouillé pour ${days} jours. L'image a été supprimée.`,
       });
     } catch (err) {
       setError(err.message);
@@ -126,6 +146,8 @@ export default function Assessment() {
   if (loading) {
     return <p className="text-center text-slate-500 py-10">Chargement...</p>;
   }
+
+  const formattedNextDate = formatAllowedDate(nextAllowedAt);
 
   return (
     <div className="max-w-2xl mx-auto space-y-4 sm:space-y-6">
@@ -140,7 +162,7 @@ export default function Assessment() {
           </span>
         </div>
         <p className="text-sm text-slate-500">
-          Passe ton test sur Nivelo, puis importe une capture d'écran de ton résultat : ton niveau est lu et verrouillé automatiquement, puis l'image est supprimée.
+          Passe ton test sur Nivelo (possible 1 fois tous les {cooldownDays} jours), puis importe une capture d'écran de ton résultat : ton niveau est lu et verrouillé automatiquement, puis l'image est supprimée.
         </p>
       </div>
 
@@ -149,7 +171,7 @@ export default function Assessment() {
           <div>
             <p className="text-xs font-semibold uppercase text-slate-500">Étape 1 — Test externe Nivelo</p>
             <p className="text-sm font-medium text-slate-800 mt-0.5">
-              Ouvre Nivelo pour passer le test, puis fais une capture d'écran de ton résultat.
+              Ouvre Nivelo pour passer le test (1 fois tous les {cooldownDays} jours), puis fais une capture d'écran de ton résultat.
             </p>
           </div>
           <a
@@ -173,7 +195,7 @@ export default function Assessment() {
         {saving && (
           <div className="p-3 bg-blue-50 border border-blue-200 text-blue-800 text-xs sm:text-sm rounded-lg flex items-center gap-2">
             <Sparkles size={16} className="shrink-0" />
-            <span>Lecture de la capture d'écran, mise à jour et verrouillage automatique en cours...</span>
+            <span>Lecture de la capture d'écran, mise à jour et verrouillage mensuel en cours...</span>
           </div>
         )}
 
@@ -202,7 +224,7 @@ export default function Assessment() {
               <Upload size={14} className="text-slate-700 shrink-0" />
               <span>
                 {isLocked
-                  ? `Niveau verrouillé (${currentLevel}) — aucune nouvelle modification manuelle n'est autorisée.`
+                  ? `Niveau verrouillé (${currentLevel}) pour ${cooldownDays} jours — prochain passage autorisé${formattedNextDate ? ` le ${formattedNextDate}` : ' après 30 jours'}.`
                   : 'Sélectionne une image claire (PNG, JPG, WEBP) montrant ton résultat Nivelo.'}
               </span>
             </div>
@@ -223,9 +245,16 @@ export default function Assessment() {
           )}
 
           {isLocked && (
-            <p className="text-xs text-slate-500 mt-2 flex items-center gap-1.5">
-              <Lock size={13} /> Ton niveau est verrouillé après analyse et la capture est supprimée automatiquement après lecture.
-            </p>
+            <div className="text-xs text-slate-500 mt-2 space-y-1">
+              <p className="flex items-center gap-1.5">
+                <Lock size={13} /> Ton niveau est verrouillé pour {cooldownDays} jours après validation et la capture est supprimée automatiquement après lecture.
+              </p>
+              {formattedNextDate && (
+                <p className="flex items-center gap-1.5 text-slate-600 font-medium">
+                  <CalendarClock size={13} /> Tu pourras repasser le test à partir du {formattedNextDate}.
+                </p>
+              )}
+            </div>
           )}
         </div>
       </div>

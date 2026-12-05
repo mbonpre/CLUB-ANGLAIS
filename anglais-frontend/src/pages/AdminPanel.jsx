@@ -1,5 +1,5 @@
-import { useState, useEffect } from 'react';
-import { Crown, ClipboardList, Megaphone, Trash2, AlertTriangle } from 'lucide-react';
+import { useState, useEffect, useMemo } from 'react';
+import { Crown, ClipboardList, Megaphone, Trash2, AlertTriangle, TrendingUp, BarChart3 } from 'lucide-react';
 import { API_BASE_URL } from '../config';
 import AdminExercises from './AdminExercises.jsx';
 
@@ -8,9 +8,16 @@ const authHeaders = () => ({
   'Authorization': `Bearer ${localStorage.getItem('token')}`,
 });
 
+const CEFR_LEVELS = ['A1', 'A2', 'B1', 'B2', 'C1', 'C2'];
+
 const LEVEL_COLORS = {
   A1: 'bg-slate-400', A2: 'bg-blue-400', B1: 'bg-emerald-500',
   B2: 'bg-amber-500', C1: 'bg-orange-500', C2: 'bg-red-600',
+};
+
+const LEVEL_HEX = {
+  A1: '#94a3b8', A2: '#60a5fa', B1: '#10b981',
+  B2: '#f59e0b', C1: '#f97316', C2: '#dc2626',
 };
 
 const SECTIONS = [
@@ -26,6 +33,92 @@ const toIsoDeadline = (localDatetimeValue) => {
   if (Number.isNaN(parsed.getTime())) return null;
   return parsed.toISOString();
 };
+
+function levelToScore(level) {
+  if (!level) return null;
+  const idx = CEFR_LEVELS.indexOf(String(level).toUpperCase());
+  return idx >= 0 ? idx + 1 : null;
+}
+
+function scoreToLevelLabel(score) {
+  const rounded = Math.round(score);
+  if (rounded < 1) return 'A1';
+  if (rounded > 6) return 'C2';
+  return CEFR_LEVELS[rounded - 1];
+}
+
+function formatShortDate(rawDate) {
+  if (!rawDate) return '';
+  const d = new Date(rawDate);
+  if (Number.isNaN(d.getTime())) return String(rawDate);
+  return d.toLocaleDateString('fr-FR', { day: '2-digit', month: 'short' });
+}
+
+function buildEvolutionSeries(history = [], series = []) {
+  if (Array.isArray(series) && series.length > 0) {
+    return series
+      .map((item, idx) => {
+        const numericScore =
+          typeof item.avg_score === 'number'
+            ? item.avg_score
+            : typeof item.average_score === 'number'
+              ? item.average_score
+              : levelToScore(item.level || item.average_level);
+        if (numericScore === null) return null;
+        return {
+          id: item.id || idx,
+          label: item.label || formatShortDate(item.date || item.recorded_at) || `#${idx + 1}`,
+          score: Math.min(6, Math.max(1, numericScore)),
+          levelLabel: item.level || item.average_level || scoreToLevelLabel(numericScore),
+          detail: item.detail || (item.count ? `${item.count} évaluation(s)` : ''),
+        };
+      })
+      .filter(Boolean);
+  }
+
+  if (!Array.isArray(history) || history.length === 0) {
+    return [];
+  }
+
+  const sorted = [...history].sort((a, b) => {
+    const da = new Date(a.created_at || a.recorded_at || 0).getTime();
+    const db = new Date(b.created_at || b.recorded_at || 0).getTime();
+    return da - db;
+  });
+
+  const byDay = new Map();
+  for (const entry of sorted) {
+    const rawDate = entry.created_at || entry.recorded_at;
+    const dayKey = rawDate ? new Date(rawDate).toISOString().slice(0, 10) : `item-${byDay.size}`;
+    const targetLevel = entry.new_level || entry.level;
+    const score = levelToScore(targetLevel);
+    if (score === null) continue;
+
+    if (!byDay.has(dayKey)) {
+      byDay.set(dayKey, {
+        dateKey: dayKey,
+        label: formatShortDate(rawDate) || dayKey,
+        scores: [score],
+        levels: [targetLevel],
+      });
+    } else {
+      const bucket = byDay.get(dayKey);
+      bucket.scores.push(score);
+      bucket.levels.push(targetLevel);
+    }
+  }
+
+  return Array.from(byDay.values()).map((bucket, index) => {
+    const avg = bucket.scores.reduce((acc, v) => acc + v, 0) / bucket.scores.length;
+    return {
+      id: `${bucket.dateKey}-${index}`,
+      label: bucket.label,
+      score: Number(avg.toFixed(2)),
+      levelLabel: scoreToLevelLabel(avg),
+      detail: `${bucket.scores.length} validation(s) (${bucket.levels.join(', ')})`,
+    };
+  });
+}
 
 export default function AdminPanel() {
   const [tab, setTab] = useState('operationnel');
@@ -55,6 +148,7 @@ export default function AdminPanel() {
   const [engagement, setEngagement] = useState(null);
   const [avgProgress, setAvgProgress] = useState(null);
   const [roomActivity, setRoomActivity] = useState(null);
+  const [hoveredPointIdx, setHoveredPointIdx] = useState(null);
 
   const [exercises, setExercises] = useState([]);
   const [loadingExercises, setLoadingExercises] = useState(true);
@@ -418,6 +512,60 @@ export default function AdminPanel() {
     );
   };
 
+  const evolutionPoints = useMemo(() => {
+    const rawHistory =
+      avgProgress?.history ||
+      avgProgress?.level_history ||
+      levelStats?.history ||
+      [];
+    const rawSeries =
+      avgProgress?.evolution_series ||
+      avgProgress?.series ||
+      levelStats?.evolution_series ||
+      [];
+    return buildEvolutionSeries(rawHistory, rawSeries);
+  }, [avgProgress, levelStats]);
+
+  const svgWidth = 640;
+  const svgHeight = 210;
+  const padLeft = 42;
+  const padRight = 18;
+  const padTop = 18;
+  const padBottom = 32;
+  const plotW = svgWidth - padLeft - padRight;
+  const plotH = svgHeight - padTop - padBottom;
+
+  const curveCoords = useMemo(() => {
+    if (evolutionPoints.length === 0) return [];
+    return evolutionPoints.map((pt, i) => {
+      const x =
+        evolutionPoints.length === 1
+          ? padLeft + plotW / 2
+          : padLeft + (i / (evolutionPoints.length - 1)) * plotW;
+      const normalizedY = (pt.score - 1) / 5;
+      const y = padTop + (1 - normalizedY) * plotH;
+      return { ...pt, x, y };
+    });
+  }, [evolutionPoints, plotW, plotH]);
+
+  const linePath = useMemo(() => {
+    if (curveCoords.length === 0) return '';
+    return curveCoords.map((c, idx) => `${idx === 0 ? 'M' : 'L'} ${c.x.toFixed(1)} ${c.y.toFixed(1)}`).join(' ');
+  }, [curveCoords]);
+
+  const areaPath = useMemo(() => {
+    if (curveCoords.length === 0) return '';
+    const baseY = padTop + plotH;
+    const first = curveCoords[0];
+    const last = curveCoords[curveCoords.length - 1];
+    return `${linePath} L ${last.x.toFixed(1)} ${baseY.toFixed(1)} L ${first.x.toFixed(1)} ${baseY.toFixed(1)} Z`;
+  }, [curveCoords, linePath, plotH]);
+
+  const activePoint =
+    hoveredPointIdx !== null ? curveCoords[hoveredPointIdx] : curveCoords[curveCoords.length - 1];
+
+  const totalMembersCount = levelStats?.total_members ?? members.length;
+
   return (
     <div className="space-y-4 sm:space-y-6">
       <div className="bg-slate-900 text-white rounded-lg p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
@@ -652,9 +800,13 @@ export default function AdminPanel() {
                           )}
                         </td>
                         <td className="py-2">
-                          <select value={m.english_level} disabled={editingLevelId === m.id} onChange={(e) => handleLevelChange(m.id, e.target.value, m.full_name)}
-                            className="border border-slate-200 rounded px-2 py-1 text-xs bg-white focus:outline-none disabled:opacity-50">
-                            {['A1', 'A2', 'B1', 'B2', 'C1', 'C2'].map(lvl => <option key={lvl} value={lvl}>{lvl}</option>)}
+                          <select
+                            value={m.english_level || 'A1'}
+                            disabled={editingLevelId === m.id}
+                            onChange={(e) => handleLevelChange(m.id, e.target.value, m.full_name)}
+                            className="border border-slate-200 rounded px-2 py-1 text-xs bg-white focus:outline-none disabled:opacity-50"
+                          >
+                            {CEFR_LEVELS.map(lvl => <option key={lvl} value={lvl}>{lvl}</option>)}
                           </select>
                         </td>
                         <td className="py-2">
@@ -686,15 +838,21 @@ export default function AdminPanel() {
                             ) : (
                               <div className="flex items-center gap-1">
                                 <select
-                                  defaultValue="debate"
-                                  onChange={(e) => (m._section = e.target.value)}
-                                  className="text-[10px] border border-slate-200 rounded px-1 py-1"
+                                  value={m._section || 'debate'}
+                                  onChange={(e) => {
+                                    const val = e.target.value;
+                                    setMembers(prev => prev.map(item => item.id === m.id ? { ...item, _section: val } : item));
+                                  }}
+                                  className="border border-slate-200 rounded px-1.5 py-1 text-xs bg-white"
                                 >
                                   {SECTIONS.map(s => <option key={s.value} value={s.value}>{s.label}</option>)}
                                 </select>
-                                <button onClick={() => handlePromoteAdmin(m)} disabled={promotingId === m.id}
-                                  className="text-xs font-bold px-3 py-1 rounded-full bg-purple-50 text-purple-700 border border-purple-200 hover:bg-purple-100 disabled:opacity-50">
-                                  {promotingId === m.id ? '...' : 'Promouvoir Admin'}
+                                <button
+                                  onClick={() => handlePromoteAdmin(m)}
+                                  disabled={promotingId === m.id}
+                                  className="text-xs font-bold bg-slate-900 hover:bg-slate-800 text-white px-2.5 py-1 rounded transition disabled:opacity-50"
+                                >
+                                  {promotingId === m.id ? '...' : 'Promouvoir'}
                                 </button>
                               </div>
                             )}
@@ -711,26 +869,30 @@ export default function AdminPanel() {
           <div className="bg-white rounded-lg shadow-sm border border-slate-200 p-4 sm:p-5">
             <h2 className="font-bold text-slate-900 mb-3">Salons de discussion ({manageRooms.length})</h2>
             {manageRooms.length === 0 ? (
-              <p className="text-sm text-slate-400 italic">Aucun salon créé pour le moment (crée-en un depuis la Messagerie).</p>
+              <p className="text-sm text-slate-400 italic">Aucun salon créé pour le moment.</p>
             ) : (
               <div className="space-y-2">
                 {manageRooms.map(room => (
-                  <div key={room.id} className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 p-2.5 border border-slate-100 rounded-lg">
-                    <div className="min-w-0">
-                      <span className="inline-block w-2 h-2 rounded-full mr-1.5" style={{ background: room.color || '#DC2626' }}></span>
-                      <span className="text-sm font-semibold text-slate-800">#{room.name}</span>
-                      {room.is_closed && <span className="ml-2 text-[10px] bg-slate-100 text-slate-500 px-1.5 py-0.5 rounded">Fermé</span>}
-                      <p className="text-xs text-slate-400">{room.member_count} membre(s) · {room.message_count} messages</p>
+                  <div key={room.id} className="flex flex-wrap items-center justify-between gap-2 p-2.5 border border-slate-100 rounded-lg">
+                    <div>
+                      <p className="text-sm font-medium text-slate-800">{room.name}</p>
+                      <p className="text-xs text-slate-400">{room.is_closed ? 'Fermé' : 'Ouvert'}</p>
                     </div>
-                    <div className="flex gap-2 shrink-0">
+                    <div className="flex gap-2">
                       {!room.is_closed && (
-                        <button onClick={() => handleCloseRoom(room)} disabled={closingRoomId === room.id}
-                          className="flex-1 sm:flex-none bg-slate-800 hover:bg-slate-900 text-white text-xs font-bold px-3 py-1.5 rounded transition disabled:opacity-50">
-                          {closingRoomId === room.id ? '...' : 'Fermer'}
+                        <button
+                          onClick={() => handleCloseRoom(room)}
+                          disabled={closingRoomId === room.id}
+                          className="text-xs font-bold bg-amber-50 hover:bg-amber-100 text-amber-700 border border-amber-200 px-3 py-1 rounded transition disabled:opacity-50"
+                        >
+                          Fermer
                         </button>
                       )}
-                      <button onClick={() => handleDeleteRoom(room)} disabled={closingRoomId === room.id}
-                        className="flex-1 sm:flex-none bg-red-600 hover:bg-red-700 text-white text-xs font-bold px-3 py-1.5 rounded transition disabled:opacity-50">
+                      <button
+                        onClick={() => handleDeleteRoom(room)}
+                        disabled={closingRoomId === room.id}
+                        className="text-xs font-bold bg-red-50 hover:bg-red-100 text-red-600 border border-red-200 px-3 py-1 rounded transition disabled:opacity-50"
+                      >
                         Supprimer
                       </button>
                     </div>
@@ -744,30 +906,158 @@ export default function AdminPanel() {
 
       {tab === 'stats' && (
         <div className="space-y-4 sm:space-y-6">
-          {statsError && <p className="text-sm text-red-600 bg-red-50 border border-red-200 rounded p-3 flex items-center gap-2"><AlertTriangle size={15} /> {statsError}</p>}
+          {statsError && (
+            <div className="p-3 bg-red-50 border border-red-200 text-red-600 text-sm rounded flex items-center gap-2">
+              <AlertTriangle size={16} className="shrink-0" />
+              <span>{statsError}</span>
+            </div>
+          )}
 
           <div className="bg-white rounded-lg shadow-sm border border-slate-200 p-4 sm:p-5">
-            <h2 className="font-bold text-slate-900 mb-4">Répartition des niveaux d'anglais</h2>
+            <h2 className="font-bold text-slate-900 mb-3 flex items-center gap-2">
+              <BarChart3 size={18} className="text-slate-700" />
+              Répartition des niveaux d&apos;anglais
+            </h2>
             {!levelStats ? (
               <p className="text-sm text-slate-500">Chargement...</p>
             ) : (
               <div className="space-y-2">
-                {levelStats.distribution.map(row => (
+                {(levelStats.distribution || []).map((row) => (
                   <div key={row.level} className="flex items-center gap-3">
                     <span className="w-8 text-xs font-bold text-slate-600">{row.level}</span>
                     <div className="flex-1 bg-slate-100 rounded-full h-4 overflow-hidden">
-                      <div className={`h-full ${LEVEL_COLORS[row.level]} transition-all`} style={{ width: `${row.percentage}%` }} />
+                      <div
+                        className={`h-full ${LEVEL_COLORS[row.level] || 'bg-slate-500'} transition-all`}
+                        style={{ width: `${row.percentage}%` }}
+                      />
                     </div>
-                    <span className="w-20 text-xs text-slate-500 text-right">{row.count} ({row.percentage}%)</span>
+                    <span className="w-24 text-xs text-slate-500 text-right tabular-nums">
+                      {row.count} ({row.percentage}%)
+                    </span>
                   </div>
                 ))}
-                <p className="text-xs text-slate-400 pt-2">{levelStats.total_members} membres au total</p>
+                <p className="text-xs text-slate-400 pt-2">
+                  {levelStats.total_members} membres au total
+                </p>
               </div>
             )}
           </div>
 
           <div className="bg-white rounded-lg shadow-sm border border-slate-200 p-4 sm:p-5">
-            <h2 className="font-bold text-slate-900 mb-3">Taux d'engagement (7 derniers jours)</h2>
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+              <div>
+                <h2 className="font-bold text-slate-900 flex items-center gap-2">
+                  <TrendingUp size={18} className="text-red-600" />
+                  Courbe d&apos;évolution des membres du club
+                </h2>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Progression chronologique des niveaux validés (repères CEFR de A1 à C2).
+                </p>
+              </div>
+              {activePoint && (
+                <div className="text-xs bg-slate-50 border border-slate-200 rounded-lg px-3 py-1.5 text-slate-700">
+                  <span className="font-semibold">{activePoint.label}</span> · Repère :{' '}
+                  <strong className="text-slate-900">{activePoint.levelLabel}</strong> ({activePoint.score}/6)
+                  {activePoint.detail ? ` — ${activePoint.detail}` : ''}
+                </div>
+              )}
+            </div>
+
+            {!levelStats && !avgProgress ? (
+              <p className="text-sm text-slate-500">Chargement...</p>
+            ) : curveCoords.length === 0 ? (
+              <p className="text-sm text-slate-400 italic">
+                Pas encore assez de données — le suivi vient de commencer, les chiffres apparaîtront avec le temps.
+              </p>
+            ) : (
+              <div className="w-full overflow-x-auto">
+                <svg
+                  viewBox={`0 0 ${svgWidth} ${svgHeight}`}
+                  className="w-full min-w-[420px] h-auto select-none"
+                  role="img"
+                  aria-label="Courbe d'évolution des membres du club"
+                >
+                  <defs>
+                    <linearGradient id="adminClubEvolutionArea" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="0%" stopColor="#dc2626" stopOpacity="0.22" />
+                      <stop offset="100%" stopColor="#dc2626" stopOpacity="0.01" />
+                    </linearGradient>
+                  </defs>
+
+                  {CEFR_LEVELS.map((lvl, i) => {
+                    const scoreVal = i + 1;
+                    const y = padTop + (1 - (scoreVal - 1) / 5) * plotH;
+                    return (
+                      <g key={lvl}>
+                        <line
+                          x1={padLeft}
+                          y1={y}
+                          x2={svgWidth - padRight}
+                          y2={y}
+                          stroke="#e2e8f0"
+                          strokeDasharray="3 3"
+                          strokeWidth="1"
+                        />
+                        <text
+                          x={padLeft - 10}
+                          y={y + 4}
+                          textAnchor="end"
+                          className="fill-slate-500 text-[11px] font-semibold"
+                        >
+                          {lvl}
+                        </text>
+                      </g>
+                    );
+                  })}
+
+                  {curveCoords.length > 1 && <path d={areaPath} fill="url(#adminClubEvolutionArea)" />}
+
+                  {curveCoords.length > 1 && (
+                    <path
+                      d={linePath}
+                      fill="none"
+                      stroke="#dc2626"
+                      strokeWidth="2.5"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                  )}
+
+                  {curveCoords.map((pt, idx) => {
+                    const isHovered = hoveredPointIdx === idx;
+                    return (
+                      <g
+                        key={pt.id}
+                        onMouseEnter={() => setHoveredPointIdx(idx)}
+                        onMouseLeave={() => setHoveredPointIdx(null)}
+                        className="cursor-pointer"
+                      >
+                        <circle
+                          cx={pt.x}
+                          cy={pt.y}
+                          r={isHovered ? 6 : 4.5}
+                          fill="#ffffff"
+                          stroke={LEVEL_HEX[pt.levelLabel] || '#dc2626'}
+                          strokeWidth="2.5"
+                        />
+                        <text
+                          x={pt.x}
+                          y={svgHeight - 10}
+                          textAnchor="middle"
+                          className="fill-slate-500 text-[10px]"
+                        >
+                          {pt.label}
+                        </text>
+                      </g>
+                    );
+                  })}
+                </svg>
+              </div>
+            )}
+          </div>
+
+          <div className="bg-white rounded-lg shadow-sm border border-slate-200 p-4 sm:p-5">
+            <h2 className="font-bold text-slate-900 mb-3">Taux d&apos;engagement (7 derniers jours)</h2>
             {!engagement ? (
               <p className="text-sm text-slate-500">Chargement...</p>
             ) : (
@@ -775,21 +1065,24 @@ export default function AdminPanel() {
                 <div className="text-3xl sm:text-4xl font-black text-red-600">{engagement.engagement_rate}%</div>
                 <p className="text-sm text-slate-500">
                   {engagement.active_this_week} membre(s) actif(s) sur {engagement.total_members} inscrits
-                  <br /><span className="text-xs text-slate-400">Basé sur les connexions enregistrées.</span>
+                  <br />
+                  <span className="text-xs text-slate-400">Basé sur les connexions enregistrées.</span>
                 </p>
               </div>
             )}
           </div>
 
           <div className="bg-white rounded-lg shadow-sm border border-slate-200 p-4 sm:p-5">
-            <h2 className="font-bold text-slate-900 mb-3">Progrès moyen pour monter d'un niveau</h2>
+            <h2 className="font-bold text-slate-900 mb-3">Progrès moyen pour monter d&apos;un niveau</h2>
             {!avgProgress ? (
               <p className="text-sm text-slate-500">Chargement...</p>
             ) : avgProgress.average_days_per_level === null ? (
               <p className="text-sm text-slate-400 italic">{avgProgress.message}</p>
             ) : (
               <div className="flex flex-wrap items-center gap-4 sm:gap-6">
-                <div className="text-3xl sm:text-4xl font-black text-red-600">{avgProgress.average_days_per_level}j</div>
+                <div className="text-3xl sm:text-4xl font-black text-red-600">
+                  {avgProgress.average_days_per_level}j
+                </div>
                 <p className="text-sm text-slate-500">
                   En moyenne, sur {avgProgress.sample_size} changement(s) de niveau enregistré(s).
                 </p>
@@ -806,11 +1099,18 @@ export default function AdminPanel() {
             ) : (
               <div className="space-y-2">
                 {roomActivity.map((r, idx) => (
-                  <div key={r.room_name} className="flex items-center justify-between gap-2 p-2 border-b border-slate-50 last:border-0">
+                  <div
+                    key={r.room_name}
+                    className="flex items-center justify-between gap-2 p-2 border-b border-slate-50 last:border-0"
+                  >
                     <div className="flex items-center gap-2 min-w-0">
                       <span className="text-xs font-bold text-slate-400 w-5 shrink-0">#{idx + 1}</span>
                       <span className="text-sm font-medium text-slate-800 truncate">{r.room_name}</span>
-                      {r.is_closed && <span className="text-[10px] bg-slate-100 text-slate-500 px-1.5 py-0.5 rounded shrink-0">Fermé</span>}
+                      {r.is_closed && (
+                        <span className="text-[10px] bg-slate-100 text-slate-500 px-1.5 py-0.5 rounded shrink-0">
+                          Fermé
+                        </span>
+                      )}
                     </div>
                     <span className="text-sm font-bold text-red-600 shrink-0">{r.message_count} msg</span>
                   </div>
