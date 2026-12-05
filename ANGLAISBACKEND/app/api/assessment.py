@@ -1,12 +1,19 @@
 import json
 import os
 import re
+import tempfile
 from datetime import datetime
 from typing import List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from PIL import Image, ImageOps
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
+
+try:
+    import pytesseract
+except ImportError:  # Permet de démarrer l'API même si pytesseract n'est pas encore installé
+    pytesseract = None
 
 from app.database import get_db
 from app.models.assessment_question import AssessmentQuestion
@@ -79,7 +86,7 @@ def _normalize_level(raw_value: str) -> str:
 
     cleaned = raw_value.strip().upper()
 
-    # Priorité à une mention explicite 'MOST LIKELY: XX' si collée depuis le résultat
+    # Priorité à une mention explicite 'MOST LIKELY: XX' si présente dans le texte ou l'OCR
     likely_match = re.search(r"MOST\s+LIKELY\s*[:\-]?\s*(A1|A2|B1|B2|C1|C2)", cleaned)
     if likely_match:
         return likely_match.group(1)
@@ -121,7 +128,41 @@ def _apply_user_level(db: Session, user: User, new_level: str) -> bool:
     return changed
 
 
-# --- Lien externe & mise à jour automatique du niveau (membre) ---
+def _extract_text_from_image_file(file_path: str) -> str:
+    """Extrait le texte d'une capture d'écran via Tesseract OCR."""
+    if pytesseract is None:
+        raise HTTPException(
+            status_code=500,
+            detail="Le moteur OCR (pytesseract / tesseract-ocr) n'est pas installé sur le serveur.",
+        )
+    with Image.open(file_path) as img:
+        gray = ImageOps.grayscale(img)
+        w, h = gray.size
+        if max(w, h) < 1600:
+            gray = gray.resize((w * 2, h * 2))
+        return pytesseract.image_to_string(gray, config="--psm 6")
+
+
+def _level_update_payload(user: User, changed: bool, message: str, detected_level: Optional[str] = None) -> dict:
+    payload = {
+        "message": message,
+        "changed": changed,
+        "is_locked": True,
+        "english_level": user.english_level,
+        "section": user.section.value if user.section else None,
+        "user": {
+            "id": user.id,
+            "full_name": user.full_name,
+            "english_level": user.english_level,
+            "section": user.section.value if user.section else None,
+        },
+    }
+    if detected_level:
+        payload["detected_level"] = detected_level
+    return payload
+
+
+# --- Lien externe, capture d'écran OCR & mise à jour automatique du niveau (membre) ---
 
 @router.get("/config")
 def get_assessment_config(
@@ -156,19 +197,59 @@ def set_user_level(
     db.commit()
     db.refresh(current_user)
 
-    return {
-        "message": "Niveau détecté et verrouillé automatiquement." if changed else "Niveau déjà à jour et verrouillé.",
-        "changed": changed,
-        "is_locked": True,
-        "english_level": current_user.english_level,
-        "section": current_user.section.value if current_user.section else None,
-        "user": {
-            "id": current_user.id,
-            "full_name": current_user.full_name,
-            "english_level": current_user.english_level,
-            "section": current_user.section.value if current_user.section else None,
-        },
-    }
+    msg = "Niveau détecté et verrouillé automatiquement." if changed else "Niveau déjà à jour et verrouillé."
+    return _level_update_payload(current_user, changed, msg)
+
+
+@router.post("/upload-screenshot")
+async def upload_nivelo_screenshot(
+    file: UploadFile = File(...),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Lit une capture d'écran Nivelo, met à jour et verrouille le niveau, puis supprime l'image."""
+    is_privileged = current_user.role in [UserRole.ADMIN, UserRole.COMMUNITY_MANAGER]
+    if not is_privileged and _has_recorded_level(db, current_user.id):
+        raise HTTPException(
+            status_code=403,
+            detail="Ton niveau a déjà été enregistré et verrouillé. Contacte un administrateur si nécessaire.",
+        )
+
+    if not file.content_type or not file.content_type.startswith("image/"):
+        raise HTTPException(status_code=400, detail="Veuillez envoyer une image valide (PNG, JPG, WEBP).")
+
+    suffix = os.path.splitext(file.filename or "")[1].lower()
+    if suffix not in {".png", ".jpg", ".jpeg", ".webp"}:
+        suffix = ".png"
+
+    tmp_path = None
+    try:
+        with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
+            tmp_path = tmp.name
+            content = await file.read()
+            tmp.write(content)
+
+        extracted_text = _extract_text_from_image_file(tmp_path)
+        detected_level = _normalize_level(extracted_text)
+
+        changed = _apply_user_level(db, current_user, detected_level)
+        db.commit()
+        db.refresh(current_user)
+
+        msg = (
+            "Capture lue, niveau mis à jour et verrouillé automatiquement. La capture a été supprimée."
+            if changed
+            else "Capture lue, niveau déjà à jour et verrouillé. La capture a été supprimée."
+        )
+        return _level_update_payload(current_user, changed, msg, detected_level=detected_level)
+    finally:
+        # Suppression systématique de la capture après lecture
+        if tmp_path and os.path.exists(tmp_path):
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass
+        await file.close()
 
 
 # --- Passage du test interne (conservé pour compatibilité) ---
