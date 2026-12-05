@@ -2,10 +2,13 @@ import { useState } from 'react';
 import { Eye, EyeOff, Lock } from 'lucide-react';
 import { API_BASE_URL } from '../config';
 
+const SAVED_EMAIL_KEY = 'yee_login_email';
+const SAVED_SECTION_KEY = 'yee_login_section';
+
 export default function Login({ onLoginSuccess }) {
   const [mode, setMode] = useState('login'); // 'login', 'forgot', 'request'
 
-  const [email, setEmail] = useState('');
+  const [email, setEmail] = useState(() => localStorage.getItem(SAVED_EMAIL_KEY) || '');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState('');
@@ -16,7 +19,9 @@ export default function Login({ onLoginSuccess }) {
   const [reqSection, setReqSection] = useState('debate');
   const [reqPassword, setReqPassword] = useState('');
   const [showReqPassword, setShowReqPassword] = useState(false);
-  const [loginSection, setLoginSection] = useState('debate');
+  const [loginSection, setLoginSection] = useState(
+    () => localStorage.getItem(SAVED_SECTION_KEY) || 'debate'
+  );
   const [reqMessage, setReqMessage] = useState('');
   const [reqSuccess, setReqSuccess] = useState('');
   const [reqSubmitting, setReqSubmitting] = useState(false);
@@ -25,26 +30,30 @@ export default function Login({ onLoginSuccess }) {
     e.preventDefault();
     setError('');
 
+    const cleanEmail = email.trim();
+    localStorage.setItem(SAVED_EMAIL_KEY, cleanEmail);
+    localStorage.setItem(SAVED_SECTION_KEY, loginSection);
+
     const formData = new URLSearchParams();
-    formData.append('username', email);
+    formData.append('username', cleanEmail);
     formData.append('password', password);
     formData.append('section', loginSection);
 
     try {
-      const response = await fetch(   `${API_BASE_URL}/auth/login`, {
+      const response = await fetch(`${API_BASE_URL}/auth/login`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-        body: formData
+        body: formData,
       });
 
       const data = await response.json();
-      if (!response.ok) throw new Error(data.detail || "Identifiants incorrects");
+      if (!response.ok) throw new Error(data.detail || 'Identifiants incorrects');
 
       localStorage.setItem('token', data.access_token);
       if (onLoginSuccess) onLoginSuccess();
       else window.location.reload();
     } catch (err) {
-      setError(err.message || "Identifiants incorrects ou serveur indisponible.");
+      setError(err.message || 'Identifiants incorrects ou serveur indisponible.');
     }
   };
 
@@ -55,7 +64,7 @@ export default function Login({ onLoginSuccess }) {
     setReqSubmitting(true);
 
     try {
-      const res = await fetch(   `${API_BASE_URL}/account-requests/`, {
+      const res = await fetch(`${API_BASE_URL}/account-requests/`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -69,7 +78,9 @@ export default function Login({ onLoginSuccess }) {
       const data = await res.json();
       if (!res.ok) throw new Error(data.detail || "Erreur lors de l'envoi de la demande.");
 
-      setReqSuccess("Ta demande a bien été envoyée ! Un admin va l'examiner et tu pourras te connecter une fois approuvée.");
+      setReqSuccess(
+        "Ta demande a bien été envoyée ! Un admin va l'examiner et tu pourras te connecter une fois approuvée."
+      );
       setReqFullName('');
       setReqEmail('');
       setReqPassword('');
@@ -93,7 +104,9 @@ export default function Login({ onLoginSuccess }) {
           <div className="mb-4 p-3 bg-red-50 border border-red-200 text-red-600 text-sm rounded">{error}</div>
         )}
         {reqSuccess && (
-          <div className="mb-4 p-3 bg-green-50 border border-green-200 text-green-700 text-sm rounded">{reqSuccess}</div>
+          <div className="mb-4 p-3 bg-green-50 border border-green-200 text-green-700 text-sm rounded">
+            {reqSuccess}
+          </div>
         )}
 
         {mode === 'forgot' && (
@@ -106,7 +119,11 @@ export default function Login({ onLoginSuccess }) {
                 mot de passe depuis son compte.
               </span>
             </div>
-            <button type="button" onClick={() => setMode('login')} className="w-full text-center text-sm text-slate-600 hover:underline">
+            <button
+              type="button"
+              onClick={() => setMode('login')}
+              className="w-full text-center text-sm text-slate-600 hover:underline"
+            >
               Retour à la connexion
             </button>
           </div>
@@ -116,21 +133,34 @@ export default function Login({ onLoginSuccess }) {
           <form onSubmit={handleRequestAccount} className="space-y-4">
             <div>
               <label className="block text-sm font-medium text-slate-700 mb-1">Nom complet</label>
-             <input type="text" value={reqFullName}
+              <input
+                type="text"
+                value={reqFullName}
                 onChange={(e) => setReqFullName(e.target.value.replace(/[0-9]/g, ''))}
                 pattern="[^0-9]*"
                 title="Le nom ne doit pas contenir de chiffres"
-                className="w-full p-2.5 border border-slate-200 rounded text-sm focus:outline-none focus:ring-2 focus:ring-red-500" required />
+                className="w-full p-2.5 border border-slate-200 rounded text-sm focus:outline-none focus:ring-2 focus:ring-red-500"
+                required
+              />
             </div>
             <div>
               <label className="block text-sm font-medium text-slate-700 mb-1">Adresse E-mail</label>
-              <input type="email" value={reqEmail} onChange={(e) => setReqEmail(e.target.value)}
-                className="w-full p-2.5 border border-slate-200 rounded text-sm focus:outline-none focus:ring-2 focus:ring-red-500" required />
+              <input
+                type="email"
+                value={reqEmail}
+                onChange={(e) => setReqEmail(e.target.value)}
+                className="w-full p-2.5 border border-slate-200 rounded text-sm focus:outline-none focus:ring-2 focus:ring-red-500"
+                required
+              />
             </div>
             <div>
               <label className="block text-sm font-medium text-slate-700 mb-1">Section souhaitée</label>
-              <select value={reqSection} onChange={(e) => setReqSection(e.target.value)}
-                className="w-full p-2.5 border border-slate-200 rounded text-sm bg-white focus:outline-none focus:ring-2 focus:ring-red-500" required>
+              <select
+                value={reqSection}
+                onChange={(e) => setReqSection(e.target.value)}
+                className="w-full p-2.5 border border-slate-200 rounded text-sm bg-white focus:outline-none focus:ring-2 focus:ring-red-500"
+                required
+              >
                 <option value="debate">Débat</option>
                 <option value="interpretation">Interprétation</option>
                 <option value="news">Actualités</option>
@@ -161,23 +191,41 @@ export default function Login({ onLoginSuccess }) {
               <p className="text-[11px] text-slate-400 mt-1">Utilisable seulement si ta demande est approuvée.</p>
             </div>
             <div>
-              <label className="block text-sm font-medium text-slate-700 mb-1">Pourquoi veux-tu rejoindre le club ? (optionnel)</label>
-              <textarea value={reqMessage} onChange={(e) => setReqMessage(e.target.value)}
-                className="w-full p-2.5 border border-slate-200 rounded text-sm h-20 resize-none focus:outline-none focus:ring-2 focus:ring-red-500" />
+              <label className="block text-sm font-medium text-slate-700 mb-1">
+                Pourquoi veux-tu rejoindre le club ? (optionnel)
+              </label>
+              <textarea
+                value={reqMessage}
+                onChange={(e) => setReqMessage(e.target.value)}
+                className="w-full p-2.5 border border-slate-200 rounded text-sm h-20 resize-none focus:outline-none focus:ring-2 focus:ring-red-500"
+              />
             </div>
-            <button type="submit" disabled={reqSubmitting}
-              className="w-full bg-red-600 hover:bg-red-700 text-white font-bold p-2.5 rounded text-sm transition disabled:opacity-50">
+            <button
+              type="submit"
+              disabled={reqSubmitting}
+              className="w-full bg-red-600 hover:bg-red-700 text-white font-bold p-2.5 rounded text-sm transition disabled:opacity-50"
+            >
               {reqSubmitting ? 'Envoi...' : 'Envoyer ma demande'}
             </button>
-            <button type="button" onClick={() => setMode('login')} className="w-full text-center text-sm text-slate-600 hover:underline">
+            <button
+              type="button"
+              onClick={() => setMode('login')}
+              className="w-full text-center text-sm text-slate-600 hover:underline"
+            >
               Retour à la connexion
             </button>
           </form>
         )}
 
         {mode === 'request' && reqSuccess && (
-          <button type="button" onClick={() => { setMode('login'); setReqSuccess(''); }}
-            className="w-full bg-blue-900 hover:bg-blue-800 text-white font-bold p-2.5 rounded text-sm transition">
+          <button
+            type="button"
+            onClick={() => {
+              setMode('login');
+              setReqSuccess('');
+            }}
+            className="w-full bg-blue-900 hover:bg-blue-800 text-white font-bold p-2.5 rounded text-sm transition"
+          >
             Retour à la connexion
           </button>
         )}
@@ -186,17 +234,28 @@ export default function Login({ onLoginSuccess }) {
           <form onSubmit={handleLogin} className="space-y-4">
             <div>
               <label className="block text-sm font-medium text-slate-700 mb-1">Adresse E-mail</label>
-              <input type="email" value={email} onChange={(e) => setEmail(e.target.value)}
-                className="w-full p-2.5 border border-slate-200 rounded text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" required />
+              <input
+                type="email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                className="w-full p-2.5 border border-slate-200 rounded text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+                required
+              />
             </div>
-             <div> <label className="block text-sm font-medium text-slate-700 mb-1">Section souhaitée</label> 
-             <select value={loginSection} onChange={(e) => setLoginSection(e.target.value)} className="w-full p-2.5 border border-slate-200 rounded text-sm bg-white focus:outline-none focus:ring-2 focus:ring-red-500" required> 
-              <option value="debate">Débat</option>
-               <option value="interpretation">Interprétation</option>
-                <option value="news">Actualités</option> 
+            <div>
+              <label className="block text-sm font-medium text-slate-700 mb-1">Section souhaitée</label>
+              <select
+                value={loginSection}
+                onChange={(e) => setLoginSection(e.target.value)}
+                className="w-full p-2.5 border border-slate-200 rounded text-sm bg-white focus:outline-none focus:ring-2 focus:ring-red-500"
+                required
+              >
+                <option value="debate">Débat</option>
+                <option value="interpretation">Interprétation</option>
+                <option value="news">Actualités</option>
                 <option value="drama">Théâtre</option>
-                 </select> 
-                </div>
+              </select>
+            </div>
             <div>
               <label className="block text-sm font-medium text-slate-700 mb-1">Mot de passe</label>
               <div className="relative">
@@ -218,7 +277,10 @@ export default function Login({ onLoginSuccess }) {
                 </button>
               </div>
             </div>
-            <button type="submit" className="w-full bg-blue-600 hover:bg-blue-700 text-white font-bold p-2.5 rounded text-sm transition">
+            <button
+              type="submit"
+              className="w-full bg-blue-600 hover:bg-blue-700 text-white font-bold p-2.5 rounded text-sm transition"
+            >
               Se connecter
             </button>
             <div className="flex justify-between text-xs mt-1">
