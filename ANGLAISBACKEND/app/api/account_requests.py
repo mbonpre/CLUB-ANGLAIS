@@ -1,6 +1,7 @@
 from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
-from typing import List
+from typing import List, Optional
 from datetime import datetime
 
 from app.database import get_db
@@ -22,10 +23,11 @@ def _require_admin_or_cm(current_user: User):
         )
 
 
-def _check_section_scope(current_user: User, section: str):
+def _check_section_scope(current_user: User, section: Optional[str]):
+    """Super Admin : toutes les sections. Admin / CM : uniquement leur propre section."""
     if current_user.is_super_admin:
         return
-    if current_user.role == UserRole.ADMIN and current_user.section and current_user.section.value != section:
+    if current_user.section is None or section is None or current_user.section.value != section:
         raise HTTPException(status_code=403, detail="Vous ne pouvez gérer que les demandes de votre propre section.")
 
 
@@ -38,20 +40,18 @@ def create_account_request(
 ):
     # Vérification de la section
     if data.section not in VALID_SECTIONS:
-        raise HTTPException(
-            status_code=400,
-            detail="Section invalide."
-        )
+        raise HTTPException(status_code=400, detail="Section invalide.")
 
     # Vérification du nom : aucun chiffre autorisé
     if any(char.isdigit() for char in data.full_name):
-        raise HTTPException(
-            status_code=400,
-            detail="Le nom ne doit pas contenir de chiffres."
-        )
+        raise HTTPException(status_code=400, detail="Le nom ne doit pas contenir de chiffres.")
+
+    if len(data.password) < 6:
+        raise HTTPException(status_code=400, detail="Le mot de passe doit contenir au moins 6 caractères.")
+    if data.message and len(data.message) > 1000:
+        raise HTTPException(status_code=400, detail="Le message est trop long (1000 caractères max).")
 
     existing_user = db.query(User).filter(User.email == data.email).first()
-
     if existing_user:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -66,7 +66,6 @@ def create_account_request(
         )
         .first()
     )
-
     if existing_request:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -77,7 +76,7 @@ def create_account_request(
         full_name=data.full_name,
         email=data.email,
         hashed_password=hash_password(data.password),
-        section=data.section,
+        section=Section(data.section),
         message=data.message,
     )
 
@@ -87,6 +86,7 @@ def create_account_request(
 
     return new_request
 
+
 # Liste des demandes — réservée aux Admins/Community Managers, scopée par section
 @router.get("/", response_model=List[AccountRequestResponse])
 def list_account_requests(
@@ -95,7 +95,9 @@ def list_account_requests(
 ):
     _require_admin_or_cm(current_user)
     query = db.query(AccountRequest)
-    if not current_user.is_super_admin and current_user.role == UserRole.ADMIN and current_user.section:
+    if not current_user.is_super_admin:
+        if current_user.section is None:
+            return []
         query = query.filter(AccountRequest.section == current_user.section)
     return query.order_by(AccountRequest.created_at.desc()).all()
 
@@ -112,6 +114,8 @@ def approve_account_request(
     if not req:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Demande introuvable.")
     _check_section_scope(current_user, req.section.value if req.section else None)
+    if req.section is None:
+        raise HTTPException(status_code=400, detail="Cette demande n'a pas de section : impossible de créer le compte.")
     if req.status != RequestStatus.PENDING:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Cette demande a déjà été traitée.")
 
@@ -132,7 +136,11 @@ def approve_account_request(
     req.status = RequestStatus.APPROVED
     req.reviewed_at = datetime.now()
 
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Un compte existe déjà avec cet email.")
     db.refresh(new_user)
     return {"message": f"Compte créé pour {new_user.full_name}.", "user_id": new_user.id}
 

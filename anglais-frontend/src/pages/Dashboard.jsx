@@ -1,9 +1,10 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
+import Exercises from './Exercises.jsx';
 import {
   MessageCircle, GraduationCap, Settings, MapPin, X, Menu, Home,
   Users, Rocket, Lock, BookOpen, Megaphone, Loader2, Phone, Mail,
-  Pencil, Check, KeyRound,
+  Pencil, Check, KeyRound, ClipboardList,
 } from 'lucide-react';
 import Members from './Members.jsx';
 import Projects from './Projects.jsx';
@@ -22,7 +23,7 @@ const WORD_OF_THE_DAY = [
   { en: 'Rewarding', fr: 'Gratifiant', example: 'Learning a language is rewarding.' },
   { en: 'Consistency', fr: 'Régularité', example: 'Consistency beats motivation.' },
   { en: 'Mistake', fr: 'Erreur', example: "Don't be afraid to make mistakes." },
-  { en: 'Improve', fr: 'S\'améliorer', example: 'Practice every day to improve.' },
+  { en: 'Improve', fr: "S'améliorer", example: 'Practice every day to improve.' },
   { en: 'Confidence', fr: 'Confiance en soi', example: 'Speaking builds confidence.' },
   { en: 'Debate', fr: 'Débat', example: "Let's join tonight's debate." },
   { en: 'Challenge', fr: 'Défi', example: 'Accept the challenge!' },
@@ -73,8 +74,11 @@ export default function Dashboard({ isAuthenticated, onLoginSuccess, onLogout })
   const authHeaders = () => ({ 'Authorization': `Bearer ${localStorage.getItem('token')}` });
 
   const fetchCurrentUser = () => {
-    if (!isAuthenticated) { setCurrentUser(null); return; }
-    fetch(   `${API_BASE_URL}/auth/me`, { headers: authHeaders() })
+    if (!isAuthenticated) {
+      setCurrentUser(null);
+      return;
+    }
+    fetch(`${API_BASE_URL}/auth/me`, { headers: authHeaders() })
       .then((res) => {
         if (res.status === 403) {
           alert("Ton compte a été suspendu par un administrateur.");
@@ -83,7 +87,14 @@ export default function Dashboard({ isAuthenticated, onLoginSuccess, onLogout })
         }
         return res.ok ? res.json() : null;
       })
-      .then((data) => setCurrentUser(data))
+      .then((data) => {
+        if (data) {
+          setCurrentUser(data);
+          localStorage.setItem('user', JSON.stringify(data));
+        } else {
+          setCurrentUser(null);
+        }
+      })
       .catch(() => setCurrentUser(null));
   };
 
@@ -91,6 +102,60 @@ export default function Dashboard({ isAuthenticated, onLoginSuccess, onLogout })
     fetchCurrentUser();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isAuthenticated]);
+
+  // Synchronisation automatique du profil/niveau lorsque le test externe ou un admin met à jour le niveau
+  useEffect(() => {
+    const onLevelUpdated = (event) => {
+      if (event?.detail?.english_level || event?.detail?.section) {
+        setCurrentUser((prev) => (prev ? { ...prev, ...event.detail } : prev));
+      }
+      fetchCurrentUser();
+    };
+    window.addEventListener('user-level-updated', onLevelUpdated);
+    return () => window.removeEventListener('user-level-updated', onLevelUpdated);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isAuthenticated]);
+
+  // Exercices à rendre (pastille + notification) — uniquement pour les membres
+  const [pendingExercises, setPendingExercises] = useState(0);
+  const lastPendingRef = useRef(null);
+  const isMemberRole = currentUser?.role === 'MEMBER';
+
+  const fetchPendingExercises = async () => {
+    if (!isAuthenticated || !isMemberRole) return;
+    try {
+      const res = await fetch(`${API_BASE_URL}/exercises/mine`, { headers: authHeaders() });
+      if (!res.ok) return;
+      const list = await res.json();
+      const count = list.filter((e) => e.is_open && !e.submitted).length;
+      if (
+        lastPendingRef.current !== null &&
+        count > lastPendingRef.current &&
+        typeof Notification !== 'undefined' &&
+        Notification.permission === 'granted'
+      ) {
+        try {
+          new Notification('Nouvel exercice à rendre', {
+            body: `Tu as ${count} exercice(s) à rendre.`,
+          });
+        } catch (e) {}
+      }
+      lastPendingRef.current = count;
+      setPendingExercises(count);
+    } catch (e) {}
+  };
+
+  useEffect(() => {
+    if (!isAuthenticated || !isMemberRole) {
+      setPendingExercises(0);
+      lastPendingRef.current = null;
+      return;
+    }
+    fetchPendingExercises();
+    const timer = setInterval(fetchPendingExercises, 60000);
+    return () => clearInterval(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isAuthenticated, isMemberRole]);
 
   const handleImageChange = async (e) => {
     const file = e.target.files[0];
@@ -126,7 +191,10 @@ export default function Dashboard({ isAuthenticated, onLoginSuccess, onLogout })
 
   const handleSaveName = async () => {
     const cleaned = nameInput.replace(/[0-9]/g, '').trim();
-    if (!cleaned) { alert('Le nom ne peut pas être vide.'); return; }
+    if (!cleaned) {
+      alert('Le nom ne peut pas être vide.');
+      return;
+    }
     setSavingName(true);
     try {
       const res = await fetch(`${API_BASE_URL}/users/me`, {
@@ -136,7 +204,6 @@ export default function Dashboard({ isAuthenticated, onLoginSuccess, onLogout })
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.detail || "Erreur lors de la modification du nom.");
-      // On fusionne pour conserver des champs comme active_section
       setCurrentUser((prev) => ({ ...prev, ...data }));
       setEditingName(false);
     } catch (err) {
@@ -179,12 +246,12 @@ export default function Dashboard({ isAuthenticated, onLoginSuccess, onLogout })
   const [postCount, setPostCount] = useState(null);
 
   useEffect(() => {
-    fetch(   `${API_BASE_URL}/users/`)
+    fetch(`${API_BASE_URL}/users/`)
       .then((res) => res.json())
       .then((data) => { if (Array.isArray(data)) setMemberCount(data.length); })
       .catch(() => setMemberCount(null));
 
-    fetch(   `${API_BASE_URL}/posts/`)
+    fetch(`${API_BASE_URL}/posts/`)
       .then((res) => res.json())
       .then((data) => { if (Array.isArray(data)) setPostCount(data.length); })
       .catch(() => setPostCount(null));
@@ -208,7 +275,10 @@ export default function Dashboard({ isAuthenticated, onLoginSuccess, onLogout })
       <header className="bg-blue-900 text-white border-b-4 border-red-600 sticky top-0 z-20 shadow-md">
         <div className="max-w-6xl mx-auto px-3 sm:px-4 py-3 flex justify-between items-center gap-2">
           <div className="flex items-center space-x-6 min-w-0">
-            <h1 className="text-base sm:text-xl font-black tracking-wide flex items-center gap-1.5 sm:gap-2 cursor-pointer shrink-0" onClick={() => navigateTo('home')}>
+            <h1
+              className="text-base sm:text-xl font-black tracking-wide flex items-center gap-1.5 sm:gap-2 cursor-pointer shrink-0"
+              onClick={() => navigateTo('home')}
+            >
               <span>EAGLES INSTITUTE</span>
               <span className="text-[10px] sm:text-xs bg-red-600 text-white font-bold px-1.5 py-0.5 rounded uppercase">YEE</span>
             </h1>
@@ -222,6 +292,12 @@ export default function Dashboard({ isAuthenticated, onLoginSuccess, onLogout })
               <button onClick={() => navigateTo(isAuthenticated ? 'assessment' : 'login')} className={`flex items-center gap-1.5 ${navLinkClass('assessment')}`}>
                 <GraduationCap size={16} /> Test de niveau
               </button>
+              {isMemberRole && (
+                <button onClick={() => navigateTo('exercises')} className={`flex items-center gap-1.5 ${navLinkClass('exercises')}`}>
+                  <ClipboardList size={16} /> Exercices
+                  {pendingExercises > 0 && <span className="bg-red-600 text-white text-[10px] font-bold px-1.5 py-0.5 rounded-full">{pendingExercises}</span>}
+                </button>
+              )}
               {isStaff && (
                 <button onClick={() => navigateTo('admin')} className={`flex items-center gap-1.5 ${navLinkClass('admin')}`}>
                   <Settings size={16} /> Administration
@@ -238,13 +314,16 @@ export default function Dashboard({ isAuthenticated, onLoginSuccess, onLogout })
                     <MapPin size={12} /> {SECTIONS[currentUser.active_section] || currentUser.active_section}
                   </span>
                 )}
-                <button onClick={onLogout} className="hidden md:inline-flex bg-red-600 hover:bg-red-700 text-white text-sm font-medium px-4 py-1.5 rounded transition shadow-sm">Déconnexion</button>
+                <button onClick={onLogout} className="hidden md:inline-flex bg-red-600 hover:bg-red-700 text-white text-sm font-medium px-4 py-1.5 rounded transition shadow-sm">
+                  Déconnexion
+                </button>
               </>
             ) : (
-              <button onClick={goToLogin} className="hidden md:inline-flex bg-white hover:bg-slate-100 text-slate-900 text-sm font-bold px-4 py-1.5 rounded transition shadow-sm">Se connecter</button>
+              <button onClick={goToLogin} className="hidden md:inline-flex bg-white hover:bg-slate-100 text-slate-900 text-sm font-bold px-4 py-1.5 rounded transition shadow-sm">
+                Se connecter
+              </button>
             )}
 
-            {/* Bouton hamburger : visible uniquement sur mobile/tablette */}
             <button
               onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
               className="md:hidden p-2 -mr-1 rounded-lg text-white/90 hover:text-white hover:bg-white/10 transition"
@@ -255,7 +334,6 @@ export default function Dashboard({ isAuthenticated, onLoginSuccess, onLogout })
           </div>
         </div>
 
-        {/* Menu déroulant mobile */}
         {mobileMenuOpen && (
           <div className="md:hidden border-t border-white/10 bg-blue-900 px-3 py-3 space-y-1">
             <button onClick={() => navigateTo('home')} className={`flex items-center gap-2 ${mobileNavLinkClass('home')}`}><Home size={16} /> Accueil</button>
@@ -265,18 +343,30 @@ export default function Dashboard({ isAuthenticated, onLoginSuccess, onLogout })
               <MessageCircle size={16} /> Messagerie {!isAuthenticated && <span className="text-[10px] text-slate-400">(connexion requise)</span>}
             </button>
             <button onClick={() => navigateTo(isAuthenticated ? 'assessment' : 'login')} className={`flex items-center gap-2 ${mobileNavLinkClass('assessment')}`}><GraduationCap size={16} /> Test de niveau</button>
+            {isMemberRole && (
+              <button onClick={() => navigateTo('exercises')} className={`flex items-center gap-2 ${mobileNavLinkClass('exercises')}`}>
+                <ClipboardList size={16} /> Exercices
+                {pendingExercises > 0 && <span className="bg-red-600 text-white text-[10px] font-bold px-1.5 py-0.5 rounded-full">{pendingExercises}</span>}
+              </button>
+            )}
             {isStaff && (
               <button onClick={() => navigateTo('admin')} className={`flex items-center gap-2 ${mobileNavLinkClass('admin')}`}><Settings size={16} /> Administration</button>
             )}
 
             <div className="pt-2 mt-2 border-t border-white/10">
               {currentUser?.active_section && (
-                <p className="px-3 pb-2 text-xs text-slate-300 flex items-center gap-1"><MapPin size={12} /> Section : {SECTIONS[currentUser.active_section] || currentUser.active_section}</p>
+                <p className="px-3 pb-2 text-xs text-slate-300 flex items-center gap-1">
+                  <MapPin size={12} /> Section : {SECTIONS[currentUser.active_section] || currentUser.active_section}
+                </p>
               )}
               {isAuthenticated ? (
-                <button onClick={() => { onLogout(); setMobileMenuOpen(false); }} className="w-full bg-red-600 hover:bg-red-700 text-white text-sm font-medium px-4 py-2.5 rounded-lg transition">Déconnexion</button>
+                <button onClick={() => { onLogout(); setMobileMenuOpen(false); }} className="w-full bg-red-600 hover:bg-red-700 text-white text-sm font-medium px-4 py-2.5 rounded-lg transition">
+                  Déconnexion
+                </button>
               ) : (
-                <button onClick={goToLogin} className="w-full bg-white hover:bg-slate-100 text-slate-900 text-sm font-bold px-4 py-2.5 rounded-lg transition">Se connecter</button>
+                <button onClick={goToLogin} className="w-full bg-white hover:bg-slate-100 text-slate-900 text-sm font-bold px-4 py-2.5 rounded-lg transition">
+                  Se connecter
+                </button>
               )}
             </div>
           </div>
@@ -320,9 +410,25 @@ export default function Dashboard({ isAuthenticated, onLoginSuccess, onLogout })
           )
         )}
 
+        {currentPage === 'exercises' && (
+          isAuthenticated ? <Exercises onChanged={fetchPendingExercises} /> : (
+            <div className="bg-white rounded-lg shadow-sm border border-slate-200 p-10 text-center max-w-md mx-auto">
+              <Lock className="mx-auto mb-3 text-slate-400" size={40} />
+              <h2 className="font-bold text-lg text-slate-900 mb-2">Connexion requise</h2>
+              <p className="text-sm text-slate-500 mb-5">Les exercices sont réservés aux membres connectés.</p>
+              <button onClick={goToLogin} className="bg-red-600 hover:bg-red-700 text-white font-bold px-5 py-2 rounded text-sm transition">Se connecter</button>
+            </div>
+          )
+        )}
+
         {currentPage === 'home' && (
           <div className="space-y-4 sm:space-y-6">
-            {/* Bannière d'accueil */}
+            {pendingExercises > 0 && (
+              <button onClick={() => navigateTo('exercises')} className="w-full text-left bg-amber-50 border border-amber-200 text-amber-800 rounded-lg px-4 py-3 text-sm font-semibold flex items-center gap-2 hover:bg-amber-100 transition">
+                <ClipboardList size={16} /> Tu as {pendingExercises} exercice(s) à rendre. Clique ici pour les voir.
+              </button>
+            )}
+
             <div className="relative overflow-hidden rounded-xl text-white px-4 py-6 sm:px-6 sm:py-10 md:px-10 md:py-14 border-b-4 border-red-600 shadow-md">
               <img src="/assets/yee-assemblee.jpg" alt="Assemblée Générale YEE" className="absolute inset-0 w-full h-full object-cover object-top brightness-125 contrast-105" />
               <div className="absolute inset-0 bg-gradient-to-t from-black/55 via-black/5 to-transparent"></div>
@@ -352,7 +458,6 @@ export default function Dashboard({ isAuthenticated, onLoginSuccess, onLogout })
               )}
             </div>
 
-            {/* Bandeau programmes */}
             <div className="bg-white rounded-lg border border-slate-200 shadow-sm p-3 sm:p-4 flex flex-wrap gap-2 sm:gap-3 justify-center text-[11px] sm:text-xs">
               {PROGRAMMES.map((p) => (
                 <span key={p} className="bg-slate-50 border border-slate-200 rounded-full px-2.5 sm:px-3 py-1 sm:py-1.5 font-semibold text-slate-700">{p}</span>
@@ -469,10 +574,20 @@ export default function Dashboard({ isAuthenticated, onLoginSuccess, onLogout })
 
               <div className="md:col-span-3">
                 <div className="flex border border-slate-200 mb-4 sm:mb-6 bg-white rounded-lg p-1 sm:p-1.5 shadow-sm">
-                  <button onClick={() => setActiveTab('official')} className={`flex-1 py-2 sm:py-2.5 flex items-center justify-center gap-1.5 font-bold text-xs sm:text-sm rounded-md transition ${activeTab === 'official' ? 'bg-blue-900 text-white shadow' : 'text-slate-600 hover:text-slate-900'}`}>
+                  <button
+                    onClick={() => setActiveTab('official')}
+                    className={`flex-1 py-2 sm:py-2.5 flex items-center justify-center gap-1.5 font-bold text-xs sm:text-sm rounded-md transition ${
+                      activeTab === 'official' ? 'bg-blue-900 text-white shadow' : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
                     <Megaphone size={15} /> <span className="hidden sm:inline">À la Une du Club (Officiel)</span><span className="sm:hidden">À la Une</span>
                   </button>
-                  <button onClick={() => setActiveTab('community')} className={`flex-1 py-2 sm:py-2.5 flex items-center justify-center gap-1.5 font-bold text-xs sm:text-sm rounded-md transition ${activeTab === 'community' ? 'bg-red-600 text-white shadow' : 'text-slate-600 hover:text-slate-900'}`}>
+                  <button
+                    onClick={() => setActiveTab('community')}
+                    className={`flex-1 py-2 sm:py-2.5 flex items-center justify-center gap-1.5 font-bold text-xs sm:text-sm rounded-md transition ${
+                      activeTab === 'community' ? 'bg-red-600 text-white shadow' : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
                     <Users size={15} /> <span className="hidden sm:inline">Fil de la Communauté</span><span className="sm:hidden">Communauté</span>
                   </button>
                 </div>

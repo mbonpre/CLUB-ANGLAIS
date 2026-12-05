@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { Pencil, Trash2, Languages, Heart, Lock } from 'lucide-react';
 import { API_BASE_URL } from '../config';
 
@@ -79,7 +79,7 @@ export default function Posts({ activeTab, isAuthenticated, onRequestLogin }) {
 
   useEffect(() => { setPostType(activeTab === 'official' ? 'official' : 'community'); }, [activeTab]);
 
-  const fetchPosts = async () => {
+  const fetchPosts = useCallback(async () => {
     setPostsError('');
     try {
       const r = await fetch(`${API_BASE_URL}/posts/?post_type=${activeTab}`);
@@ -88,26 +88,35 @@ export default function Posts({ activeTab, isAuthenticated, onRequestLogin }) {
       if (Array.isArray(d)) setPosts(d);
     } catch (e) { setPostsError("Impossible de charger les publications. Vérifie le serveur backend."); }
     finally { setLoading(false); }
-  };
+  }, [activeTab]);
 
-  const fetchMyLikes = async () => {
+  const fetchMyLikes = useCallback(async () => {
     if (!isAuthenticated) { setMyLikedIds(new Set()); return; }
     try {
       const r = await fetch(`${API_BASE_URL}/posts/my-likes`, { headers: { 'Authorization': `Bearer ${localStorage.getItem('token')}` } });
       if (r.ok) setMyLikedIds(new Set(await r.json()));
     } catch (e) {}
-  };
+  }, [isAuthenticated]);
 
-  const fetchCurrentUser = async () => {
+  const fetchCurrentUser = useCallback(async () => {
     if (!isAuthenticated) { setCurrentUser(null); return; }
     try {
       const r = await fetch(`${API_BASE_URL}/auth/me`, { headers: { 'Authorization': `Bearer ${localStorage.getItem('token')}` } });
       if (r.ok) setCurrentUser(await r.json());
     } catch (e) {}
-  };
+  }, [isAuthenticated]);
 
-  useEffect(() => { fetchPosts(); }, [activeTab]);
-  useEffect(() => { fetchMyLikes(); fetchCurrentUser(); }, [isAuthenticated]);
+  useEffect(() => { fetchPosts(); }, [fetchPosts]);
+  useEffect(() => { fetchMyLikes(); fetchCurrentUser(); }, [fetchMyLikes, fetchCurrentUser]);
+
+  useEffect(() => {
+    const onLevelUpdated = () => {
+      fetchCurrentUser();
+      fetchPosts();
+    };
+    window.addEventListener('user-level-updated', onLevelUpdated);
+    return () => window.removeEventListener('user-level-updated', onLevelUpdated);
+  }, [fetchCurrentUser, fetchPosts]);
 
   const handleCreatePost = async (e) => {
     e.preventDefault();

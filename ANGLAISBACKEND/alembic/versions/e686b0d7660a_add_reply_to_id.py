@@ -19,24 +19,35 @@ depends_on: Union[str, Sequence[str], None] = None
 
 
 def upgrade():
-    with op.batch_alter_table('messages') as batch_op:
-        batch_op.add_column(sa.Column('reply_to_id', sa.Integer(), nullable=True))
-        batch_op.create_foreign_key(
-            'fk_messages_reply_to_id', 'messages', ['reply_to_id'], ['id'], ondelete='SET NULL'
-        )
-
-    with op.batch_alter_table('room_messages') as batch_op:
-        batch_op.add_column(sa.Column('reply_to_id', sa.Integer(), nullable=True))
-        batch_op.create_foreign_key(
-            'fk_room_messages_reply_to_id', 'room_messages', ['reply_to_id'], ['id'], ondelete='SET NULL'
-        )
+    op.create_table(
+        'exercises',
+        sa.Column('id', sa.Integer(), nullable=False),
+        sa.Column('title', sa.String(), nullable=False),
+        sa.Column('instructions', sa.Text(), nullable=False),
+        sa.Column('response_type', sa.String(length=10), nullable=False),
+        sa.Column('section', sa.String(length=20), nullable=False),
+        sa.Column('deadline', sa.DateTime(), nullable=False),
+        sa.Column('created_by', sa.Integer(), nullable=True),
+        sa.Column('created_at', sa.DateTime(), nullable=False),
+        sa.ForeignKeyConstraint(['created_by'], ['users.id'], ondelete='SET NULL'),
+        sa.PrimaryKeyConstraint('id'),
+    )
+    op.create_table(
+        'exercise_submissions',
+        sa.Column('id', sa.Integer(), nullable=False),
+        sa.Column('exercise_id', sa.Integer(), nullable=False),
+        sa.Column('user_id', sa.Integer(), nullable=False),
+        sa.Column('text_content', sa.Text(), nullable=True),
+        sa.Column('audio_data', sa.LargeBinary(), nullable=True),
+        sa.Column('audio_mime', sa.String(length=60), nullable=True),
+        sa.Column('submitted_at', sa.DateTime(), nullable=False),
+        sa.ForeignKeyConstraint(['exercise_id'], ['exercises.id'], ondelete='CASCADE'),
+        sa.ForeignKeyConstraint(['user_id'], ['users.id'], ondelete='CASCADE'),
+        sa.PrimaryKeyConstraint('id'),
+        sa.UniqueConstraint('exercise_id', 'user_id', name='uq_exercise_user'),
+    )
 
 
 def downgrade():
-    with op.batch_alter_table('room_messages') as batch_op:
-        batch_op.drop_constraint('fk_room_messages_reply_to_id', type_='foreignkey')
-        batch_op.drop_column('reply_to_id')
-
-    with op.batch_alter_table('messages') as batch_op:
-        batch_op.drop_constraint('fk_messages_reply_to_id', type_='foreignkey')
-        batch_op.drop_column('reply_to_id')
+    op.drop_table('exercise_submissions')
+    op.drop_table('exercises')

@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
-import { Crown, GraduationCap, Puzzle, Megaphone, Pencil, Trash2, AlertTriangle } from 'lucide-react';
+import { Crown, ClipboardList, Megaphone, Trash2, AlertTriangle } from 'lucide-react';
 import { API_BASE_URL } from '../config';
+import AdminExercises from './AdminExercises.jsx';
 
 const authHeaders = () => ({
   'Content-Type': 'application/json',
@@ -18,6 +19,13 @@ const SECTIONS = [
   { value: 'news', label: 'Actualités' },
   { value: 'drama', label: 'Théâtre' },
 ];
+
+const toIsoDeadline = (localDatetimeValue) => {
+  if (!localDatetimeValue) return null;
+  const parsed = new Date(localDatetimeValue);
+  if (Number.isNaN(parsed.getTime())) return null;
+  return parsed.toISOString();
+};
 
 export default function AdminPanel() {
   const [tab, setTab] = useState('operationnel');
@@ -47,18 +55,17 @@ export default function AdminPanel() {
   const [engagement, setEngagement] = useState(null);
   const [avgProgress, setAvgProgress] = useState(null);
   const [roomActivity, setRoomActivity] = useState(null);
-  const [pendingAssessments, setPendingAssessments] = useState([]);
-  const [validatingId, setValidatingId] = useState(null);
 
-  const [questions, setQuestions] = useState([]);
-  const [showQuestionForm, setShowQuestionForm] = useState(false);
-  const [editingQuestion, setEditingQuestion] = useState(null);
-  const [qText, setQText] = useState('');
-  const [qOptions, setQOptions] = useState(['', '', '', '']);
-  const [qCorrect, setQCorrect] = useState(0);
-  const [qLevel, setQLevel] = useState('A1');
-  const [qSection, setQSection] = useState('debate');
-  const [savingQuestion, setSavingQuestion] = useState(false);
+  const [exercises, setExercises] = useState([]);
+  const [loadingExercises, setLoadingExercises] = useState(true);
+  const [showExerciseForm, setShowExerciseForm] = useState(false);
+  const [exTitle, setExTitle] = useState('');
+  const [exInstructions, setExInstructions] = useState('');
+  const [exResponseType, setExResponseType] = useState('text');
+  const [exSection, setExSection] = useState('debate');
+  const [exDeadline, setExDeadline] = useState('');
+  const [savingExercise, setSavingExercise] = useState(false);
+  const [deletingExerciseId, setDeletingExerciseId] = useState(null);
 
   const [statsError, setStatsError] = useState('');
 
@@ -68,68 +75,81 @@ export default function AdminPanel() {
   const [saSubmitting, setSaSubmitting] = useState(false);
   const [saFeedback, setSaFeedback] = useState('');
 
-  const fetchQuestions = async () => {
+  const fetchExercises = async () => {
+    setLoadingExercises(true);
     try {
-      const res = await fetch(   `${API_BASE_URL}/assessment/admin/questions`, { headers: authHeaders() });
-      setQuestions(res.ok ? await res.json() : []);
-    } catch (err) { console.error(err); }
+      const res = await fetch(`${API_BASE_URL}/exercises/`, { headers: authHeaders() });
+      setExercises(res.ok ? await res.json() : []);
+    } catch (err) {
+      console.error(err);
+    } finally {
+      setLoadingExercises(false);
+    }
   };
 
-  const resetQuestionForm = () => {
-    setEditingQuestion(null); setQText(''); setQOptions(['', '', '', '']); setQCorrect(0);
-    setQLevel('A1'); setQSection(currentUser?.section || 'debate'); setShowQuestionForm(false);
+  const resetExerciseForm = () => {
+    setExTitle('');
+    setExInstructions('');
+    setExResponseType('text');
+    setExSection(currentUser?.section || 'debate');
+    setExDeadline('');
+    setShowExerciseForm(false);
   };
 
-  const openEditQuestion = (q) => {
-    setEditingQuestion(q); setQText(q.text); setQOptions([...q.options]); setQCorrect(q.correct_index);
-    setQLevel(q.level); setQSection(q.section || 'debate'); setShowQuestionForm(true);
-  };
-
-  const handleSaveQuestion = async (e) => {
+  const handleCreateExercise = async (e) => {
     e.preventDefault();
-    if (qOptions.some(o => !o.trim())) { alert('Remplis les 4 options.'); return; }
-    setSavingQuestion(true);
+    const isoDeadline = toIsoDeadline(exDeadline);
+    if (!isoDeadline) {
+      alert('Choisis une date limite valide.');
+      return;
+    }
+    setSavingExercise(true);
     try {
-      const payload = { text: qText.trim(), options: qOptions.map(o => o.trim()), correct_index: qCorrect, level: qLevel, is_active: true, section: qSection };
-      const url = editingQuestion ? `${API_BASE_URL}/assessment/admin/questions/${editingQuestion.id}` :    `${API_BASE_URL}/assessment/admin/questions`;
-      const res = await fetch(url, { method: editingQuestion ? 'PUT' : 'POST', headers: authHeaders(), body: JSON.stringify(payload) });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.detail || 'Erreur.');
-      resetQuestionForm();
-      fetchQuestions();
-    } catch (err) { alert(err.message); } finally { setSavingQuestion(false); }
-  };
-
-  const handleDeleteQuestion = async (id) => {
-    if (!window.confirm('Supprimer cette question ?')) return;
-    await fetch(`${API_BASE_URL}/assessment/admin/questions/${id}`, { method: 'DELETE', headers: authHeaders() });
-    fetchQuestions();
-  };
-
-  const fetchPendingAssessments = async () => {
-    try {
-      const res = await fetch(   `${API_BASE_URL}/assessment/pending`, { headers: authHeaders() });
-      setPendingAssessments(res.ok ? await res.json() : []);
-    } catch (err) { console.error(err); }
-  };
-
-  const handleValidateAssessment = async (id, level) => {
-    setValidatingId(id);
-    try {
-      const res = await fetch(`${API_BASE_URL}/assessment/${id}/validate`, {
-        method: 'POST', headers: authHeaders(), body: JSON.stringify({ final_level: level }),
+      const payload = {
+        title: exTitle.trim(),
+        instructions: exInstructions.trim(),
+        response_type: exResponseType,
+        section: currentUser?.is_super_admin ? exSection : (currentUser?.section || exSection),
+        deadline: isoDeadline,
+      };
+      const res = await fetch(`${API_BASE_URL}/exercises/`, {
+        method: 'POST',
+        headers: authHeaders(),
+        body: JSON.stringify(payload),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.detail);
-      setPendingAssessments(prev => prev.filter(a => a.id !== id));
-      fetchMembers();
-    } catch (err) { alert(err.message); } finally { setValidatingId(null); }
+      if (!res.ok) throw new Error(data.detail || "Erreur lors de la création de l'exercice.");
+      resetExerciseForm();
+      fetchExercises();
+    } catch (err) {
+      alert(err.message);
+    } finally {
+      setSavingExercise(false);
+    }
+  };
+
+  const handleDeleteExercise = async (id) => {
+    if (!window.confirm('Supprimer cet exercice ?')) return;
+    setDeletingExerciseId(id);
+    try {
+      const res = await fetch(`${API_BASE_URL}/exercises/${id}`, {
+        method: 'DELETE',
+        headers: authHeaders(),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || 'Erreur lors de la suppression.');
+      setExercises(prev => prev.filter(ex => ex.id !== id));
+    } catch (err) {
+      alert(err.message);
+    } finally {
+      setDeletingExerciseId(null);
+    }
   };
 
   const fetchRequests = async () => {
     setLoadingRequests(true);
     try {
-      const res = await fetch(   `${API_BASE_URL}/account-requests/`, { headers: authHeaders() });
+      const res = await fetch(`${API_BASE_URL}/account-requests/`, { headers: authHeaders() });
       const data = await res.json();
       setRequests(Array.isArray(data) ? data.filter(r => r.status === 'pending') : []);
     } catch (err) {
@@ -154,7 +174,7 @@ export default function AdminPanel() {
 
   const fetchManageRooms = async () => {
     try {
-      const res = await fetch(   `${API_BASE_URL}/rooms/`, { headers: authHeaders() });
+      const res = await fetch(`${API_BASE_URL}/rooms/`, { headers: authHeaders() });
       const data = await res.json();
       setManageRooms(Array.isArray(data) ? data : []);
     } catch (err) {
@@ -233,10 +253,10 @@ export default function AdminPanel() {
     setStatsError('');
     try {
       const [levelRes, engagementRes, progressRes, roomsRes] = await Promise.all([
-        fetch(   `${API_BASE_URL}/stats/level-distribution`, { headers: authHeaders() }),
-        fetch(   `${API_BASE_URL}/stats/engagement`, { headers: authHeaders() }),
-        fetch(   `${API_BASE_URL}/stats/average-progress`, { headers: authHeaders() }),
-        fetch(   `${API_BASE_URL}/stats/room-activity`, { headers: authHeaders() }),
+        fetch(`${API_BASE_URL}/stats/level-distribution`, { headers: authHeaders() }),
+        fetch(`${API_BASE_URL}/stats/engagement`, { headers: authHeaders() }),
+        fetch(`${API_BASE_URL}/stats/average-progress`, { headers: authHeaders() }),
+        fetch(`${API_BASE_URL}/stats/room-activity`, { headers: authHeaders() }),
       ]);
       if (!levelRes.ok || !engagementRes.ok || !progressRes.ok || !roomsRes.ok) throw new Error('Erreur lors du chargement des statistiques.');
       setLevelStats(await levelRes.json());
@@ -252,9 +272,14 @@ export default function AdminPanel() {
     fetchRequests();
     fetchMembers();
     fetchManageRooms();
-    fetchPendingAssessments();
-    fetchQuestions();
-    fetch(   `${API_BASE_URL}/auth/me`, { headers: authHeaders() }).then(r => r.json()).then(setCurrentUser).catch(() => {});
+    fetchExercises();
+    fetch(`${API_BASE_URL}/auth/me`, { headers: authHeaders() })
+      .then(r => r.ok ? r.json() : null)
+      .then((u) => {
+        setCurrentUser(u);
+        if (u?.section) setExSection(u.section);
+      })
+      .catch(() => {});
   }, []);
 
   const handlePromoteAdmin = async (member) => {
@@ -347,7 +372,7 @@ export default function AdminPanel() {
     setAnnounceFeedback('');
     setAnnounceSubmitting(true);
     try {
-      const res = await fetch(   `${API_BASE_URL}/posts/`, {
+      const res = await fetch(`${API_BASE_URL}/posts/`, {
         method: 'POST', headers: authHeaders(),
         body: JSON.stringify({ title: announceTitle, content: announceContent, post_type: 'official' }),
       });
@@ -367,7 +392,7 @@ export default function AdminPanel() {
     e.preventDefault();
     setSaFeedback(''); setSaSubmitting(true);
     try {
-      const res = await fetch(   `${API_BASE_URL}/auth/create-super-admin`, {
+      const res = await fetch(`${API_BASE_URL}/auth/create-super-admin`, {
         method: 'POST', headers: authHeaders(),
         body: JSON.stringify({ full_name: saFullName, email: saEmail, password: saPassword }),
       });
@@ -400,13 +425,19 @@ export default function AdminPanel() {
           <h1 className="text-lg sm:text-xl font-black">Espace Administration</h1>
           <p className="text-sm text-slate-400">Gestion du club et suivi des statistiques</p>
         </div>
-        <div className="grid grid-cols-2 sm:flex gap-2">
+
+        <div className="flex flex-wrap gap-2">
           <button onClick={() => setTab('operationnel')} className={`px-3 sm:px-4 py-2 rounded text-xs sm:text-sm font-bold transition ${tab === 'operationnel' ? 'bg-red-600' : 'bg-white/10 hover:bg-white/20'}`}>
             Gestion Opérationnelle
           </button>
           <button onClick={() => setTab('stats')} className={`px-3 sm:px-4 py-2 rounded text-xs sm:text-sm font-bold transition ${tab === 'stats' ? 'bg-red-600' : 'bg-white/10 hover:bg-white/20'}`}>
             Statistiques & Analyses
           </button>
+          {currentUser?.role === 'ADMIN' && (
+            <button onClick={() => setTab('exercises')} className={`px-3 sm:px-4 py-2 rounded text-xs sm:text-sm font-bold transition ${tab === 'exercises' ? 'bg-red-600' : 'bg-white/10 hover:bg-white/20'}`}>
+              Exercices
+            </button>
+          )}
         </div>
       </div>
 
@@ -460,91 +491,112 @@ export default function AdminPanel() {
           </div>
 
           <div className="bg-white rounded-lg shadow-sm border border-slate-200 p-4 sm:p-5">
-            <h2 className="font-bold text-slate-900 mb-3 flex items-center gap-2">
-              <GraduationCap size={18} /> Évaluations de niveau à valider {pendingAssessments.length > 0 && <span className="text-red-600">({pendingAssessments.length})</span>}
-            </h2>
-            {pendingAssessments.length === 0 ? (
-              <p className="text-sm text-slate-400 italic">Aucune évaluation en attente.</p>
-            ) : (
-              <div className="space-y-3">
-                {pendingAssessments.map(a => (
-                  <div key={a.id} className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 p-3 border border-slate-200 rounded-lg">
-                    <div className="min-w-0">
-                      <p className="font-semibold text-sm text-slate-900">{a.user.full_name}</p>
-                      <p className="text-xs text-slate-500">Score : {a.score}/{a.total_questions} — Suggestion machine : <strong className="text-blue-700">{a.suggested_level}</strong></p>
-                    </div>
-                    <div className="flex items-center gap-2 shrink-0">
-                      <select
-                        defaultValue={a.suggested_level}
-                        onChange={(e) => (a._chosen = e.target.value)}
-                        className="text-xs border border-slate-200 rounded px-2 py-1"
-                      >
-                        {['A1','A2','B1','B2','C1','C2'].map(l => <option key={l} value={l}>{l}</option>)}
-                      </select>
-                      <button
-                        onClick={() => handleValidateAssessment(a.id, a._chosen || a.suggested_level)}
-                        disabled={validatingId === a.id}
-                        className="bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold px-3 py-1.5 rounded transition disabled:opacity-50"
-                      >
-                        {validatingId === a.id ? '...' : 'Valider'}
-                      </button>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-
-          <div className="bg-white rounded-lg shadow-sm border border-slate-200 p-4 sm:p-5">
             <div className="flex flex-wrap justify-between items-center gap-2 mb-3">
-              <h2 className="font-bold text-slate-900 flex items-center gap-2"><Puzzle size={18} /> Questions du test de niveau ({questions.length})</h2>
-              <button onClick={() => { resetQuestionForm(); setShowQuestionForm(true); }} className="bg-red-600 hover:bg-red-700 text-white text-xs font-bold px-3 py-1.5 rounded transition">+ Ajouter</button>
+              <h2 className="font-bold text-slate-900 flex items-center gap-2">
+                <ClipboardList size={18} /> Exercices ({exercises.length})
+              </h2>
+              <button
+                onClick={() => { resetExerciseForm(); setShowExerciseForm(true); }}
+                className="bg-red-600 hover:bg-red-700 text-white text-xs font-bold px-3 py-1.5 rounded transition"
+              >
+                + Nouvel exercice
+              </button>
             </div>
 
-            {showQuestionForm && (
-              <form onSubmit={handleSaveQuestion} className="mb-4 p-3 sm:p-4 border border-slate-200 rounded-lg space-y-2 bg-slate-50">
-                <input type="text" placeholder="Texte de la question" value={qText} onChange={(e) => setQText(e.target.value)} className="w-full p-2 border border-slate-200 rounded text-sm" required />
-                {qOptions.map((opt, idx) => (
-                  <div key={idx} className="flex items-center gap-2">
-                    <input type="radio" checked={qCorrect === idx} onChange={() => setQCorrect(idx)} title="Bonne réponse" className="shrink-0" />
-                    <input type="text" placeholder={`Option ${idx + 1}`} value={opt} onChange={(e) => { const n = [...qOptions]; n[idx] = e.target.value; setQOptions(n); }} className="flex-1 min-w-0 p-1.5 border border-slate-200 rounded text-xs" required />
-                  </div>
-                ))}
-                <div className="flex flex-wrap gap-2">
-                  <select value={qLevel} onChange={(e) => setQLevel(e.target.value)} className="p-1.5 border border-slate-200 rounded text-xs bg-white">
-                    {['A1','A2','B1','B2','C1','C2'].map(l => <option key={l} value={l}>{l}</option>)}
-                  </select>
-                  {currentUser?.is_super_admin && (
-                    <select value={qSection} onChange={(e) => setQSection(e.target.value)} className="p-1.5 border border-slate-200 rounded text-xs bg-white">
-                      {SECTIONS.map(s => <option key={s.value} value={s.value}>{s.label}</option>)}
+            {showExerciseForm && (
+              <form onSubmit={handleCreateExercise} className="mb-4 p-3 sm:p-4 border border-slate-200 rounded-lg space-y-2.5 bg-slate-50">
+                <input
+                  type="text"
+                  placeholder="Titre de l'exercice"
+                  value={exTitle}
+                  onChange={(e) => setExTitle(e.target.value)}
+                  className="w-full p-2 border border-slate-200 rounded text-sm bg-white"
+                  required
+                />
+                <textarea
+                  placeholder="Écris librement la consigne de l'exercice..."
+                  value={exInstructions}
+                  onChange={(e) => setExInstructions(e.target.value)}
+                  className="w-full p-2 border border-slate-200 rounded text-sm bg-white h-24 resize-none"
+                  required
+                />
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  <div>
+                    <label className="block text-[11px] font-medium text-slate-600 mb-1">Type de réponse</label>
+                    <select
+                      value={exResponseType}
+                      onChange={(e) => setExResponseType(e.target.value)}
+                      className="w-full p-1.5 border border-slate-200 rounded text-xs bg-white"
+                    >
+                      <option value="text">Texte</option>
+                      <option value="audio">Audio</option>
                     </select>
+                  </div>
+                  {currentUser?.is_super_admin && (
+                    <div>
+                      <label className="block text-[11px] font-medium text-slate-600 mb-1">Section</label>
+                      <select
+                        value={exSection}
+                        onChange={(e) => setExSection(e.target.value)}
+                        className="w-full p-1.5 border border-slate-200 rounded text-xs bg-white"
+                      >
+                        {SECTIONS.map(s => <option key={s.value} value={s.value}>{s.label}</option>)}
+                      </select>
+                    </div>
                   )}
+                  <div>
+                    <label className="block text-[11px] font-medium text-slate-600 mb-1">Date limite</label>
+                    <input
+                      type="datetime-local"
+                      value={exDeadline}
+                      onChange={(e) => setExDeadline(e.target.value)}
+                      className="w-full p-1.5 border border-slate-200 rounded text-xs bg-white"
+                      required
+                    />
+                  </div>
                 </div>
-                <div className="flex gap-2">
-                  <button type="submit" disabled={savingQuestion} className="bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold px-3 py-1.5 rounded transition disabled:opacity-50">
-                    {savingQuestion ? '...' : (editingQuestion ? 'Enregistrer' : 'Créer')}
+                <div className="flex gap-2 pt-1">
+                  <button
+                    type="submit"
+                    disabled={savingExercise}
+                    className="bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold px-3 py-1.5 rounded transition disabled:opacity-50"
+                  >
+                    {savingExercise ? 'Création...' : "Publier l'exercice"}
                   </button>
-                  <button type="button" onClick={resetQuestionForm} className="text-xs text-slate-500 px-3 py-1.5">Annuler</button>
+                  <button type="button" onClick={resetExerciseForm} className="text-xs text-slate-500 px-3 py-1.5">
+                    Annuler
+                  </button>
                 </div>
               </form>
             )}
 
             <div className="space-y-2 max-h-72 overflow-y-auto">
-              {questions.map(q => (
-                <div key={q.id} className="flex items-center justify-between gap-2 p-2.5 border border-slate-100 rounded-lg">
-                  <div className="min-w-0">
-                    <p className="text-sm font-medium text-slate-800 truncate">{q.text}</p>
-                    <p className="text-[10px] text-slate-400">
-                      {q.level} · Réponse : {q.options[q.correct_index]}
-                      {q.section && ` · ${SECTIONS.find(s => s.value === q.section)?.label || q.section}`}
-                    </p>
+              {loadingExercises ? (
+                <p className="text-sm text-slate-500">Chargement...</p>
+              ) : exercises.length === 0 ? (
+                <p className="text-sm text-slate-400 italic">Aucun exercice créé pour le moment.</p>
+              ) : (
+                exercises.map(ex => (
+                  <div key={ex.id} className="flex items-center justify-between gap-2 p-2.5 border border-slate-100 rounded-lg">
+                    <div className="min-w-0">
+                      <p className="text-sm font-medium text-slate-800 truncate">{ex.title}</p>
+                      <p className="text-[11px] text-slate-500 truncate">{ex.instructions}</p>
+                      <p className="text-[10px] text-slate-400">
+                        Réponse : {ex.response_type === 'audio' ? 'Audio' : 'Texte'}
+                        {ex.section && ` · ${SECTIONS.find(s => s.value === ex.section)?.label || ex.section}`}
+                        {ex.deadline && ` · Limite : ${new Date(ex.deadline).toLocaleString('fr-FR')}`}
+                      </p>
+                    </div>
+                    <button
+                      onClick={() => handleDeleteExercise(ex.id)}
+                      disabled={deletingExerciseId === ex.id}
+                      className="text-xs bg-red-50 hover:bg-red-100 text-red-600 px-2 py-1 rounded shrink-0 disabled:opacity-50"
+                    >
+                      <Trash2 size={13} />
+                    </button>
                   </div>
-                  <div className="flex gap-2 shrink-0">
-                    <button onClick={() => openEditQuestion(q)} className="text-xs bg-slate-100 hover:bg-slate-200 px-2 py-1 rounded"><Pencil size={13} /></button>
-                    <button onClick={() => handleDeleteQuestion(q.id)} className="text-xs bg-red-50 hover:bg-red-100 text-red-600 px-2 py-1 rounded"><Trash2 size={13} /></button>
-                  </div>
-                </div>
-              ))}
+                ))
+              )}
             </div>
           </div>
 
@@ -768,6 +820,8 @@ export default function AdminPanel() {
           </div>
         </div>
       )}
+
+      {tab === 'exercises' && currentUser?.role === 'ADMIN' && <AdminExercises currentUser={currentUser} />}
     </div>
   );
 }

@@ -20,6 +20,27 @@ def _require_admin_or_cm(current_user: User):
         )
 
 
+def _can_manage_user(actor: User, target: User) -> bool:
+    """Super Admin : tout le monde. Admin / CM : membres non-Admin de sa propre section."""
+    if actor.is_super_admin:
+        return True
+    if target.is_super_admin or target.role == UserRole.ADMIN:
+        return False
+    return actor.section is not None and target.section == actor.section
+
+
+def _get_manageable_user(db: Session, user_id: int, actor: User) -> User:
+    user = db.query(User).filter(User.id == user_id).first()
+    if not user:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Membre introuvable.")
+    if not _can_manage_user(actor, user):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Vous ne pouvez gérer que les membres de votre section.",
+        )
+    return user
+
+
 class LevelUpdate(BaseModel):
     english_level: str
 
@@ -39,14 +60,12 @@ def update_member_level(
     if data.english_level not in VALID_LEVELS:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Niveau invalide (A1 à C2 attendu).")
 
-    user = db.query(User).filter(User.id == user_id).first()
-    if not user:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Membre introuvable.")
+    user = _get_manageable_user(db, user_id, current_user)
 
     old_level = user.english_level
     user.english_level = data.english_level
 
-    # NOUVEAU — trace l'historique pour pouvoir calculer le progrès moyen plus tard
+    # Trace l'historique pour pouvoir calculer le progrès moyen plus tard
     if old_level != data.english_level:
         db.add(LevelHistory(user_id=user.id, previous_level=old_level, new_level=data.english_level))
 
@@ -63,16 +82,16 @@ def toggle_member_active(
 ):
     _require_admin_or_cm(current_user)
 
-    user = db.query(User).filter(User.id == user_id).first()
-    if not user:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Membre introuvable.")
-    if user.id == current_user.id:
+    if user_id == current_user.id:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Vous ne pouvez pas désactiver votre propre compte.")
+
+    user = _get_manageable_user(db, user_id, current_user)
 
     user.is_active = not user.is_active
     db.commit()
     db.refresh(user)
     return {"message": f"{user.full_name} est maintenant {'actif' if user.is_active else 'désactivé'}.", "is_active": user.is_active}
+
 
 class SectionUpdate(BaseModel):
     section: str
@@ -99,7 +118,7 @@ def update_user_section(
     if previous_section == data.section:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Cet utilisateur est déjà dans cette section.")
 
-    user.section = data.section
+    user.section = Section(data.section)
     db.add(SectionHistory(
         user_id=user.id, changed_by_id=current_user.id,
         previous_section=previous_section, new_section=data.section,
@@ -110,6 +129,8 @@ def update_user_section(
         "message": f"{user.full_name} est maintenant dans la section {data.section}.",
         "user_id": user.id, "section": user.section.value,
     }
+
+
 @router.delete("/users/{user_id}")
 def delete_user(
     user_id: int,

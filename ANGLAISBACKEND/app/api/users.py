@@ -1,7 +1,6 @@
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException
 from fastapi.security import OAuth2PasswordBearer
 from sqlalchemy.orm import Session
-from typing import List
 from jose import jwt
 
 from app.database import get_db
@@ -27,9 +26,12 @@ def get_optional_user(
         user_id = payload.get("sub")
         if user_id is None:
             return None
-        return db.query(User).filter(User.id == int(user_id)).first()
+        user = db.query(User).filter(User.id == int(user_id)).first()
     except Exception:
         return None
+    if user is None or not user.is_active:
+        return None
+    return user
 
 
 @router.get("/me", response_model=UserResponse)
@@ -71,56 +73,22 @@ def update_profile_image(
     return current_user
 
 
-@router.put("/{user_id}/promote")
-def promote_user(
-    user_id: int,
-    new_role: str,  # Le rôle envoyé dans la requête (ex: "COACH", "COMMUNITY_MANAGER", "ADMIN")
-    db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
-):
-    # Vérification manuelle de la règle métier
-    if current_user.role == UserRole.COMMUNITY_MANAGER and new_role in [UserRole.ADMIN, UserRole.COACH]:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Un Community Manager ne peut pas nommer un Admin ou un Coach."
-        )
-    if current_user.role not in [UserRole.ADMIN, UserRole.COMMUNITY_MANAGER]:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Accès refusé."
-        )
-
-    # Recherche et mise à jour de l'utilisateur cible
-    user_to_update = db.query(User).filter(User.id == user_id).first()
-    if not user_to_update:
-        raise HTTPException(status_code=404, detail="Utilisateur introuvable.")
-
-    try:
-        user_to_update.role = UserRole(new_role)
-    except ValueError:
-        raise HTTPException(status_code=400, detail="Rôle invalide.")
-
-    db.commit()
-    db.refresh(user_to_update)
-
-    return {
-        "message": f"Utilisateur {user_to_update.full_name} promu avec succès au rang de {user_to_update.role}",
-        "user": user_to_update
-    }
-
-
 def _enum_value(v):
     return v.value if hasattr(v, "value") else v
 
 
-# Route : Annuaire des membres — l'email n'est renvoyé qu'au staff (Admin / Community Manager)
+# Annuaire des membres — l'email n'est renvoyé qu'au staff (Admin / Community Manager).
+# Le staff voit aussi les comptes désactivés (pour pouvoir les réactiver).
 @router.get("/")
 def get_all_users(
     db: Session = Depends(get_db),
     viewer: User | None = Depends(get_optional_user),
 ):
     is_staff = viewer is not None and viewer.role in [UserRole.ADMIN, UserRole.COMMUNITY_MANAGER]
-    users = db.query(User).filter(User.is_active == True).all()
+    query = db.query(User)
+    if not is_staff:
+        query = query.filter(User.is_active == True)  # noqa: E712
+    users = query.all()
 
     result = []
     for u in users:
@@ -139,29 +107,3 @@ def get_all_users(
             item["email"] = u.email
         result.append(item)
     return result
-
-
-# Nouvelle route : Modifier le niveau d'anglais d'un membre (Réservé Admin & Coach)
-@router.put("/{user_id}/level")
-def update_user_level(
-    user_id: int,
-    new_level: str,  # Ex: "A1", "A2", "B1", "B2", "C1", "C2"
-    db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
-):
-    # Seul l'Admin ou un Coach peut modifier le niveau d'un utilisateur
-    if current_user.role not in [UserRole.ADMIN, UserRole.COACH]:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Seuls les administrateurs et les coachs peuvent attribuer un niveau."
-        )
-
-    user_to_update = db.query(User).filter(User.id == user_id).first()
-    if not user_to_update:
-        raise HTTPException(status_code=404, detail="Utilisateur introuvable.")
-
-    user_to_update.english_level = new_level
-    db.commit()
-    db.refresh(user_to_update)
-
-    return {"message": f"Niveau de {user_to_update.full_name} mis à jour à {new_level}", "user": user_to_update}

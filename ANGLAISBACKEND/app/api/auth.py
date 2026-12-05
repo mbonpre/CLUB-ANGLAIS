@@ -30,13 +30,35 @@ class PasswordChangeRequest(BaseModel):
     new_password: str
 
 
+class SuperAdminCreate(BaseModel):
+    full_name: str
+    email: EmailStr
+    password: str
+
+
+def _can_reset_password(actor: User, target: User) -> bool:
+    if actor.is_super_admin:
+        return True
+    if target.is_super_admin or target.role == UserRole.ADMIN:
+        return False
+    if actor.role == UserRole.ADMIN:
+        return actor.section is not None and target.section == actor.section
+    if actor.role == UserRole.COMMUNITY_MANAGER:
+        return target.role == UserRole.MEMBER
+    return False
+
+
 @router.post("/reset-password")
 def reset_password(data: PasswordResetRequest, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
     if current_user.role not in [UserRole.ADMIN, UserRole.COMMUNITY_MANAGER]:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Seuls les Admins et Community Managers peuvent réinitialiser un mot de passe.")
+    if len(data.new_password) < 6:
+        raise HTTPException(status_code=400, detail="Le mot de passe doit contenir au moins 6 caractères.")
     user = db.query(User).filter(User.email == data.email).first()
     if not user:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Aucun compte associé à cet e-mail.")
+        raise HTTPException(status_code=404, detail="Aucun compte associé à cet e-mail.")
+    if not _can_reset_password(current_user, user):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Vous ne pouvez pas réinitialiser le mot de passe de ce compte.")
     user.hashed_password = hash_password(data.new_password)
     db.commit()
     return {"message": "Mot de passe réinitialisé avec succès."}
@@ -111,41 +133,44 @@ def get_me(current_user: User = Depends(get_current_user)):
 
 @router.put("/users/{user_id}/promote")
 def promote_user(user_id: int, new_role: str, section: str = None, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
-    if new_role == UserRole.ADMIN.value:
-        if not current_user.is_super_admin:
-            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Seul le Super Admin peut créer d'autres Admins.")
-        if not section or section not in [s.value for s in Section]:
-            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Une section valide est requise pour promouvoir un Admin.")
-
-    if current_user.role == UserRole.ADMIN:
-        pass
-    elif current_user.role == UserRole.COMMUNITY_MANAGER:
-        if new_role != UserRole.COMMUNITY_MANAGER.value:
-            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Un Community Manager peut uniquement promouvoir un autre Community Manager.")
-    elif not current_user.is_super_admin:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Vous n'avez pas les droits pour promouvoir un utilisateur.")
-
-    user_to_update = db.query(User).filter(User.id == user_id).first()
-    if not user_to_update:
-        raise HTTPException(status_code=404, detail="Utilisateur introuvable.")
     try:
-        user_to_update.role = UserRole(new_role)
+        role = UserRole(new_role)
     except ValueError:
         raise HTTPException(status_code=400, detail="Rôle invalide.")
 
-    if new_role == UserRole.ADMIN.value:
-        user_to_update.section = Section(section)
+    target = db.query(User).filter(User.id == user_id).first()
+    if not target:
+        raise HTTPException(status_code=404, detail="Utilisateur introuvable.")
 
-    db.commit(); db.refresh(user_to_update)
+    if current_user.is_super_admin:
+        if target.is_super_admin:
+            raise HTTPException(status_code=403, detail="Le rôle d'un Super Admin ne peut pas être modifié ici.")
+        if role == UserRole.ADMIN and (not section or section not in [s.value for s in Section]):
+            raise HTTPException(status_code=400, detail="Une section valide est requise pour promouvoir un Admin.")
+    elif current_user.role == UserRole.ADMIN:
+        if role == UserRole.ADMIN:
+            raise HTTPException(status_code=403, detail="Seul le Super Admin peut créer d'autres Admins.")
+        if target.is_super_admin or target.role == UserRole.ADMIN:
+            raise HTTPException(status_code=403, detail="Vous ne pouvez pas modifier un Admin.")
+        if current_user.section is None or target.section != current_user.section:
+            raise HTTPException(status_code=403, detail="Cet utilisateur n'est pas dans votre section.")
+    elif current_user.role == UserRole.COMMUNITY_MANAGER:
+        if role != UserRole.COMMUNITY_MANAGER or target.is_super_admin or target.role == UserRole.ADMIN:
+            raise HTTPException(status_code=403, detail="Un Community Manager peut uniquement promouvoir un membre en Community Manager.")
+    else:
+        raise HTTPException(status_code=403, detail="Vous n'avez pas les droits pour promouvoir un utilisateur.")
+
+    target.role = role
+    if role == UserRole.ADMIN:
+        target.section = Section(section)
+
+    db.commit()
+    db.refresh(target)
     return {
-        "message": f"{user_to_update.full_name} promu {user_to_update.role}",
-        "user_id": user_to_update.id, "new_role": user_to_update.role,
-        "section": user_to_update.section.value if user_to_update.section else None,
+        "message": f"{target.full_name} promu {target.role}",
+        "user_id": target.id, "new_role": target.role,
+        "section": target.section.value if target.section else None,
     }
-class SuperAdminCreate(BaseModel):
-    full_name: str
-    email: EmailStr
-    password: str
 
 
 @router.post("/create-super-admin", status_code=status.HTTP_201_CREATED)

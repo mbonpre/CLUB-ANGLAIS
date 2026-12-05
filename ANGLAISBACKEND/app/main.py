@@ -10,11 +10,11 @@ from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from app.database import engine, Base, SessionLocal, get_db
-from app.api import auth, posts, users, messages, upload, projects, translate, account_requests, admin, stats, rooms, assessment
+from app.api import auth, posts, users, messages, upload, projects, translate, account_requests, admin, stats, rooms, assessment, exercises
 from app.models.user import User, UserRole
 from app.models.assessment_question import AssessmentQuestion
 from app.services.auth_utils import get_password_hash, get_current_user
-from app.models import user, post, message, project, account_request, level_history, room, level_assessment, assessment_question, push_subscription
+from app.models import user, post, message, project, account_request, level_history, room, level_assessment, assessment_question, push_subscription, exercise
 
 app = FastAPI(
     title="Club d'Anglais API",
@@ -92,6 +92,7 @@ app.include_router(stats.router)
 app.include_router(public.router)
 app.include_router(rooms.router)
 app.include_router(assessment.router)
+app.include_router(exercises.router)
 
 
 class PasswordReset(BaseModel):
@@ -114,10 +115,15 @@ def reset_user_password(
     if not target:
         raise HTTPException(status_code=404, detail="Utilisateur introuvable.")
 
+    if not current_user.is_super_admin:
+        if target.is_super_admin or target.role == UserRole.ADMIN:
+            raise HTTPException(status_code=403, detail="Vous ne pouvez pas modifier un Admin.")
+        if current_user.section is None or target.section != current_user.section:
+            raise HTTPException(status_code=403, detail="Cet utilisateur n'est pas dans votre section.")
+
     target.hashed_password = get_password_hash(data.new_password)
     db.commit()
     return {"message": f"Mot de passe de {target.full_name} réinitialisé."}
-
 
 @app.get("/")
 def read_root():

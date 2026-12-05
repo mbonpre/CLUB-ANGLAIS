@@ -1,23 +1,48 @@
 import json
-from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy.orm import Session
-from typing import List
+import os
+import re
 from datetime import datetime
+from typing import List, Optional
+
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel
+from sqlalchemy.orm import Session
 
 from app.database import get_db
-from app.models.user import User, UserRole
-from app.models.section import Section
+from app.models.assessment_question import AssessmentQuestion
 from app.models.level_assessment import LevelAssessment
 from app.models.level_history import LevelHistory
-from app.models.assessment_question import AssessmentQuestion
+from app.models.section import Section
+from app.models.user import User, UserRole
 from app.schemas.level_assessment import (
-    SubmitAnswers, AssessmentResult, PendingAssessmentResponse, ValidateAssessment,
-    QuestionPublic, QuestionAdmin, QuestionCreate, QuestionUpdate,
+    AssessmentResult,
+    PendingAssessmentResponse,
+    QuestionAdmin,
+    QuestionCreate,
+    QuestionPublic,
+    QuestionUpdate,
+    SubmitAnswers,
+    ValidateAssessment,
 )
 from app.services.auth_utils import get_current_user
 
 router = APIRouter(prefix="/assessment", tags=["Évaluation de niveau"])
 LEVEL_ORDER = ["A1", "A2", "B1", "B2", "C1", "C2"]
+DEFAULT_TEST_URL = "https://getnivelo.com"
+
+# Normalise les résultats hybrides (ex: "A2-B1" -> "A2" selon "Most likely: A2")
+LEVEL_ALIASES = {
+    "A1-A2": "A2",
+    "A2-B1": "A2",
+    "B1-B2": "B1",
+    "B2-C1": "B2",
+    "C1-C2": "C1",
+}
+
+
+class SetLevelRequest(BaseModel):
+    level: str
+    source: Optional[str] = "external_link"
 
 
 def _require_admin_or_cm(u: User):
@@ -34,15 +59,101 @@ def _score_to_level(score: int, total: int) -> str:
     if total == 0:
         return "A1"
     ratio = score / total
-    if ratio < 0.20: return "A1"
-    if ratio < 0.35: return "A2"
-    if ratio < 0.55: return "B1"
-    if ratio < 0.70: return "B2"
-    if ratio < 0.90: return "C1"
+    if ratio < 0.20:
+        return "A1"
+    if ratio < 0.35:
+        return "A2"
+    if ratio < 0.55:
+        return "B1"
+    if ratio < 0.70:
+        return "B2"
+    if ratio < 0.90:
+        return "C1"
     return "C2"
 
 
-# --- Passage du test (membre) ---
+def _normalize_level(raw_value: str) -> str:
+    """Extrait et normalise un niveau CEFR (y compris 'A2-B1' ou 'Most likely: A2')."""
+    if not raw_value:
+        raise HTTPException(status_code=400, detail="Niveau invalide (A1 à C2).")
+
+    cleaned = raw_value.strip().upper()
+
+    # Priorité à une mention explicite 'MOST LIKELY: XX' si collée depuis le résultat
+    likely_match = re.search(r"MOST\s+LIKELY\s*[:\-]?\s*(A1|A2|B1|B2|C1|C2)", cleaned)
+    if likely_match:
+        return likely_match.group(1)
+
+    normalized_pair = cleaned.replace("/", "-")
+    pair_match = re.search(r"\b(A1|A2|B1|B2|C1|C2)\s*-\s*(A1|A2|B1|B2|C1|C2)\b", normalized_pair)
+    if pair_match:
+        pair_key = f"{pair_match.group(1)}-{pair_match.group(2)}"
+        if pair_key in LEVEL_ALIASES:
+            return LEVEL_ALIASES[pair_key]
+        return pair_match.group(1)
+
+    if normalized_pair in LEVEL_ALIASES:
+        return LEVEL_ALIASES[normalized_pair]
+
+    single_match = re.search(r"\b(A1|A2|B1|B2|C1|C2)\b", cleaned)
+    if single_match:
+        return single_match.group(1)
+
+    raise HTTPException(status_code=400, detail="Niveau invalide (A1 à C2).")
+
+
+def _apply_user_level(db: Session, user: User, new_level: str) -> bool:
+    """Met à jour le niveau du membre et trace l'historique si le niveau change."""
+    normalized = _normalize_level(new_level)
+    if normalized not in LEVEL_ORDER:
+        raise HTTPException(status_code=400, detail="Niveau invalide (A1 à C2).")
+
+    changed = user.english_level != normalized
+    if changed:
+        old_level = user.english_level or "A1"
+        user.english_level = normalized
+        db.add(LevelHistory(user_id=user.id, previous_level=old_level, new_level=normalized))
+    return changed
+
+
+# --- Lien externe & mise à jour automatique du niveau (membre) ---
+
+@router.get("/config")
+def get_assessment_config(current_user: User = Depends(get_current_user)):
+    test_url = os.getenv("LEVEL_TEST_URL", DEFAULT_TEST_URL).strip() or DEFAULT_TEST_URL
+    return {
+        "test_url": test_url,
+        "levels": LEVEL_ORDER,
+        "current_level": current_user.english_level or "A1",
+    }
+
+
+@router.post("/set-level")
+def set_user_level(
+    data: SetLevelRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Applique immédiatement le niveau obtenu après le test externe et met à jour l'historique."""
+    changed = _apply_user_level(db, current_user, data.level)
+    db.commit()
+    db.refresh(current_user)
+
+    return {
+        "message": "Niveau mis à jour automatiquement." if changed else "Niveau déjà à jour.",
+        "changed": changed,
+        "english_level": current_user.english_level,
+        "section": current_user.section.value if current_user.section else None,
+        "user": {
+            "id": current_user.id,
+            "full_name": current_user.full_name,
+            "english_level": current_user.english_level,
+            "section": current_user.section.value if current_user.section else None,
+        },
+    }
+
+
+# --- Passage du test interne (conservé pour compatibilité) ---
 
 @router.get("/questions", response_model=List[QuestionPublic])
 def get_questions(db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
@@ -69,7 +180,6 @@ def submit_assessment(
     score = sum(1 for q in questions if data.answers.get(q.id) == q.correct_index)
     suggested = _score_to_level(score, len(questions))
 
-    # Le niveau n'est PAS appliqué ici — il attend la validation d'un Admin.
     assessment = LevelAssessment(
         user_id=current_user.id, score=score, total_questions=len(questions), suggested_level=suggested,
     )
@@ -83,7 +193,7 @@ def submit_assessment(
     )
 
 
-# --- Revue admin (seule action qui applique réellement le niveau) ---
+# --- Revue admin ---
 
 @router.get("/pending", response_model=List[PendingAssessmentResponse])
 def list_pending(db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
@@ -120,11 +230,7 @@ def validate_assessment(
     if _section_scoped(current_user) and user.section != current_user.section:
         raise HTTPException(status_code=403, detail="Vous ne pouvez valider que les évaluations de votre section.")
 
-    # C'est ICI que le niveau est réellement appliqué pour la première fois.
-    if user.english_level != data.final_level:
-        old_level = user.english_level
-        user.english_level = data.final_level
-        db.add(LevelHistory(user_id=user.id, previous_level=old_level, new_level=data.final_level))
+    _apply_user_level(db, user, data.final_level)
 
     assessment.final_level = data.final_level
     assessment.is_validated = True
@@ -166,7 +272,9 @@ def admin_create_question(data: QuestionCreate, db: Session = Depends(get_db), c
         text=data.text, options=json.dumps(data.options), correct_index=data.correct_index,
         level=data.level, is_active=data.is_active, section=section_value,
     )
-    db.add(q); db.commit(); db.refresh(q)
+    db.add(q)
+    db.commit()
+    db.refresh(q)
     return QuestionAdmin(
         id=q.id, text=q.text, options=data.options, correct_index=q.correct_index,
         level=q.level, is_active=q.is_active, section=q.section.value if q.section else None,
@@ -185,8 +293,12 @@ def admin_update_question(question_id: int, data: QuestionUpdate, db: Session = 
         raise HTTPException(status_code=400, detail="Il faut exactement 4 options.")
 
     section_value = current_user.section.value if _section_scoped(current_user) else data.section
-    q.text = data.text; q.options = json.dumps(data.options); q.correct_index = data.correct_index
-    q.level = data.level; q.is_active = data.is_active; q.section = section_value
+    q.text = data.text
+    q.options = json.dumps(data.options)
+    q.correct_index = data.correct_index
+    q.level = data.level
+    q.is_active = data.is_active
+    q.section = section_value
     db.commit()
     return QuestionAdmin(
         id=q.id, text=q.text, options=data.options, correct_index=q.correct_index,
@@ -202,5 +314,6 @@ def admin_delete_question(question_id: int, db: Session = Depends(get_db), curre
         raise HTTPException(status_code=404, detail="Question introuvable.")
     if _section_scoped(current_user) and q.section != current_user.section:
         raise HTTPException(status_code=403, detail="Vous ne pouvez supprimer que les questions de votre section.")
-    db.delete(q); db.commit()
+    db.delete(q)
+    db.commit()
     return {"message": "Question supprimée."}

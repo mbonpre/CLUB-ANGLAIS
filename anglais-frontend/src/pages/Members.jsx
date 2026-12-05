@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { Users } from 'lucide-react';
 import { API_BASE_URL } from '../config';
 
@@ -18,22 +18,42 @@ export default function Members() {
   const [isStaff, setIsStaff] = useState(false);
   const [editingId, setEditingId] = useState(null);
 
-  useEffect(() => {
+  const fetchMembers = useCallback(() => {
     const token = localStorage.getItem('token');
-
-    // On envoie le token (s'il existe) pour que le backend renvoie les emails au staff uniquement
     fetch(`${API_BASE_URL}/users/`, token ? { headers: { 'Authorization': `Bearer ${token}` } } : undefined)
       .then(r => r.json())
-      .then(d => { if (Array.isArray(d)) setMembers(d); setLoading(false); })
-      .catch(() => setLoading(false));
-
-    if (token) {
-      fetch(`${API_BASE_URL}/auth/me`, { headers: { 'Authorization': `Bearer ${token}` } })
-        .then(r => r.ok ? r.json() : null)
-        .then(u => setIsStaff(u && ['ADMIN', 'COMMUNITY_MANAGER'].includes(u.role)))
-        .catch(() => setIsStaff(false));
-    }
+      .then(d => { if (Array.isArray(d)) setMembers(d); })
+      .catch(() => {})
+      .finally(() => setLoading(false));
   }, []);
+
+  const refreshStaffRole = useCallback(() => {
+    const token = localStorage.getItem('token');
+    if (!token) {
+      setIsStaff(false);
+      return;
+    }
+    fetch(`${API_BASE_URL}/auth/me`, { headers: { 'Authorization': `Bearer ${token}` } })
+      .then(r => r.ok ? r.json() : null)
+      .then(u => setIsStaff(!!(u && ['ADMIN', 'COMMUNITY_MANAGER'].includes(u.role))))
+      .catch(() => setIsStaff(false));
+  }, []);
+
+  useEffect(() => {
+    fetchMembers();
+    refreshStaffRole();
+
+    const onSync = () => {
+      fetchMembers();
+      refreshStaffRole();
+    };
+    window.addEventListener('focus', onSync);
+    window.addEventListener('user-level-updated', onSync);
+    return () => {
+      window.removeEventListener('focus', onSync);
+      window.removeEventListener('user-level-updated', onSync);
+    };
+  }, [fetchMembers, refreshStaffRole]);
 
   const handleUpdateLevel = async (userId, newLevel, memberName) => {
     if (!window.confirm(`Confirmer le changement de niveau de ${memberName} vers ${newLevel} ?`)) return;
@@ -47,6 +67,7 @@ export default function Members() {
       const data = await res.json();
       if (!res.ok) throw new Error(data.detail || 'Erreur.');
       setMembers(members.map(m => m.id === userId ? { ...m, english_level: newLevel } : m));
+      window.dispatchEvent(new CustomEvent('user-level-updated', { detail: { userId, english_level: newLevel } }));
     } catch (err) {
       alert(`Échec : ${err.message}`);
     } finally {
