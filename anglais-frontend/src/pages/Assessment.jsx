@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import { ExternalLink, CheckCircle2, ClipboardCheck, AlertTriangle, Sparkles, Lock, Upload, CalendarClock } from 'lucide-react';
 import { API_BASE_URL } from '../config';
 
-const FALLBACK_TEST_URL = import.meta.env.VITE_LEVEL_TEST_URL || 'https://getnivelo.com';
+const FALLBACK_TEST_URL = import.meta.env.VITE_LEVEL_TEST_URL || 'URL_EXACTE_DU_TEST_ANGLAIS';
 
 function formatAllowedDate(isoDate) {
   if (!isoDate) return null;
