@@ -5,6 +5,21 @@ import { API_BASE_URL } from '../config';
 const SAVED_EMAIL_KEY = 'yee_login_email';
 const SAVED_SECTION_KEY = 'yee_login_section';
 
+const sanitizeFullName = (raw) =>
+  raw
+    .replace(/[0-9]/g, '')
+    .replace(/[^\p{L}\s'-]/gu, '')
+    .replace(/\s{2,}/g, ' ')
+    .trimStart();
+
+const isValidFullName = (name) => {
+  const cleaned = name.trim();
+  if (cleaned.length < 2) return false;
+  if (/[0-9]/.test(cleaned)) return false;
+  if (!/[\p{L}]/u.test(cleaned)) return false;
+  return /^[\p{L}\s'-]+$/u.test(cleaned);
+};
+
 export default function Login({ onLoginSuccess }) {
   const [mode, setMode] = useState('login'); // 'login', 'forgot', 'request'
 
@@ -26,11 +41,22 @@ export default function Login({ onLoginSuccess }) {
   const [reqSuccess, setReqSuccess] = useState('');
   const [reqSubmitting, setReqSubmitting] = useState(false);
 
+  const switchMode = (nextMode) => {
+    setError('');
+    setReqSuccess('');
+    setMode(nextMode);
+  };
+
   const handleLogin = async (e) => {
     e.preventDefault();
     setError('');
 
     const cleanEmail = email.trim();
+    if (!cleanEmail || !password) {
+      setError('Veuillez renseigner votre adresse e-mail et votre mot de passe.');
+      return;
+    }
+
     localStorage.setItem(SAVED_EMAIL_KEY, cleanEmail);
     localStorage.setItem(SAVED_SECTION_KEY, loginSection);
 
@@ -61,6 +87,26 @@ export default function Login({ onLoginSuccess }) {
     e.preventDefault();
     setError('');
     setReqSuccess('');
+
+    const cleanName = reqFullName.trim().replace(/\s{2,}/g, ' ');
+    const cleanReqEmail = reqEmail.trim();
+    const cleanMessage = reqMessage.trim();
+
+    if (!isValidFullName(cleanName)) {
+      setError('Entre un nom complet valide (lettres uniquement, sans chiffres, au moins 2 caractères).');
+      return;
+    }
+
+    if (!cleanReqEmail) {
+      setError('Entre une adresse e-mail valide.');
+      return;
+    }
+
+    if (reqPassword.length < 6) {
+      setError('Le mot de passe doit contenir au moins 6 caractères.');
+      return;
+    }
+
     setReqSubmitting(true);
 
     try {
@@ -68,11 +114,11 @@ export default function Login({ onLoginSuccess }) {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          full_name: reqFullName,
-          email: reqEmail,
+          full_name: cleanName,
+          email: cleanReqEmail,
           section: reqSection,
           password: reqPassword,
-          message: reqMessage || null,
+          message: cleanMessage || null,
         }),
       });
       const data = await res.json();
@@ -97,7 +143,7 @@ export default function Login({ onLoginSuccess }) {
     <div className="flex justify-center items-center min-h-[80vh] px-4">
       <div className="bg-white p-5 sm:p-8 rounded-lg shadow-sm border border-slate-200 w-full max-w-md">
         <h2 className="text-lg sm:text-xl font-bold mb-6 text-center text-slate-900">
-          {mode === 'request' ? "Demander un accès au club" : "Club d'Anglais - Connexion"}
+          {mode === 'request' ? 'Demander un accès au club' : "Club d'Anglais - Connexion"}
         </h2>
 
         {error && (
@@ -121,7 +167,7 @@ export default function Login({ onLoginSuccess }) {
             </div>
             <button
               type="button"
-              onClick={() => setMode('login')}
+              onClick={() => switchMode('login')}
               className="w-full text-center text-sm text-slate-600 hover:underline"
             >
               Retour à la connexion
@@ -136,9 +182,10 @@ export default function Login({ onLoginSuccess }) {
               <input
                 type="text"
                 value={reqFullName}
-                onChange={(e) => setReqFullName(e.target.value.replace(/[0-9]/g, ''))}
-                pattern="[^0-9]*"
-                title="Le nom ne doit pas contenir de chiffres"
+                onChange={(e) => setReqFullName(sanitizeFullName(e.target.value))}
+                onBlur={() => setReqFullName((prev) => prev.trim().replace(/\s{2,}/g, ' '))}
+                title="Le nom ne doit contenir que des lettres, espaces, apostrophes ou tirets"
+                placeholder="Ex : Jean Dupont"
                 className="w-full p-2.5 border border-slate-200 rounded text-sm focus:outline-none focus:ring-2 focus:ring-red-500"
                 required
               />
@@ -149,6 +196,8 @@ export default function Login({ onLoginSuccess }) {
                 type="email"
                 value={reqEmail}
                 onChange={(e) => setReqEmail(e.target.value)}
+                onBlur={() => setReqEmail((prev) => prev.trim())}
+                placeholder="exemple@email.com"
                 className="w-full p-2.5 border border-slate-200 rounded text-sm focus:outline-none focus:ring-2 focus:ring-red-500"
                 required
               />
@@ -188,7 +237,9 @@ export default function Login({ onLoginSuccess }) {
                   {showReqPassword ? <EyeOff size={16} /> : <Eye size={16} />}
                 </button>
               </div>
-              <p className="text-[11px] text-slate-400 mt-1">Utilisable seulement si ta demande est approuvée.</p>
+              <p className="text-[11px] text-slate-400 mt-1">
+                6 caractères minimum. Utilisable seulement si ta demande est approuvée.
+              </p>
             </div>
             <div>
               <label className="block text-sm font-medium text-slate-700 mb-1">
@@ -209,7 +260,7 @@ export default function Login({ onLoginSuccess }) {
             </button>
             <button
               type="button"
-              onClick={() => setMode('login')}
+              onClick={() => switchMode('login')}
               className="w-full text-center text-sm text-slate-600 hover:underline"
             >
               Retour à la connexion
@@ -221,8 +272,8 @@ export default function Login({ onLoginSuccess }) {
           <button
             type="button"
             onClick={() => {
-              setMode('login');
               setReqSuccess('');
+              switchMode('login');
             }}
             className="w-full bg-blue-900 hover:bg-blue-800 text-white font-bold p-2.5 rounded text-sm transition"
           >
@@ -238,6 +289,7 @@ export default function Login({ onLoginSuccess }) {
                 type="email"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
+                onBlur={() => setEmail((prev) => prev.trim())}
                 className="w-full p-2.5 border border-slate-200 rounded text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
                 required
               />
@@ -284,10 +336,10 @@ export default function Login({ onLoginSuccess }) {
               Se connecter
             </button>
             <div className="flex justify-between text-xs mt-1">
-              <button type="button" onClick={() => setMode('request')} className="text-slate-600 hover:underline">
+              <button type="button" onClick={() => switchMode('request')} className="text-slate-600 hover:underline">
                 Pas encore de compte ?
               </button>
-              <button type="button" onClick={() => setMode('forgot')} className="text-red-600 hover:underline">
+              <button type="button" onClick={() => switchMode('forgot')} className="text-red-600 hover:underline">
                 Mot de passe oublié ?
               </button>
             </div>
