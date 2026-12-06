@@ -97,7 +97,7 @@ export default function Login({ onLoginSuccess }) {
     <div className="flex justify-center items-center min-h-[80vh] px-4">
       <div className="bg-white p-5 sm:p-8 rounded-lg shadow-sm border border-slate-200 w-full max-w-md">
         <h2 className="text-lg sm:text-xl font-bold mb-6 text-center text-slate-900">
-          {mode === 'request' ? "Demander un accès au club" : "Club d'Anglais — Connexion"}
+          {mode === 'request' ? "Demander un accès au club" : "Club d'Anglais - Connexion"}
         </h2>
 
         {error && (
@@ -115,7 +115,7 @@ export default function Login({ onLoginSuccess }) {
               <Lock size={16} className="shrink-0 mt-0.5" />
               <span>
                 Pour des raisons de sécurité, la réinitialisation ne peut plus se faire seul en ligne.
-                Contacte un administrateur ou Community Manager du club — il pourra réinitialiser ton
+                Contacte un administrateur ou Community Manager du club - il pourra réinitialiser ton
                 mot de passe depuis son compte.
               </span>
             </div>

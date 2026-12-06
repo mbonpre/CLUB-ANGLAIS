@@ -87,7 +87,7 @@ const isEmojiOnly = (text) => {
 };
 
 // Emojis de réaction rapide façon WhatsApp, affichés au-dessus de la bulle lors d'un appui long
-// (ou du bouton "Réagir"). Contenu envoyé par l'utilisateur — reste en emoji.
+// (ou du bouton "Réagir"). Contenu envoyé par l'utilisateur - reste en emoji.
 const QUICK_REACTIONS = ['👍', '❤️', '😂', '😮', '😢', '🙏'];
 
 // Format {emoji: [ids utilisateurs]}. Accepte une chaîne JSON (historique) ou un objet (temps réel).
@@ -1108,7 +1108,7 @@ if (msg.sender_id !== currentUser?.id && !msg.edited && isPrivateOpenAndFocused)
             </div>
           ) : activeRoom.is_pending ? (
             <div className="flex-1 flex items-center justify-center text-slate-400 text-sm">
-              Demande envoyée — en attente d'approbation du créateur du salon.
+              Demande envoyée - en attente d'approbation du créateur du salon.
             </div>
           ) : !activeRoom.is_member ? (
             <div className="flex-1 flex flex-col items-center justify-center text-slate-400 text-sm gap-3">

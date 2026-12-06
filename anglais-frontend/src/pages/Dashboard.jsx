@@ -37,7 +37,7 @@ const WORD_OF_THE_DAY = [
 
 const PROGRAMMES = [
   '🇺🇸 Parakou Bilingue English Program (3/9 mois)',
-  "🇬🇧 CAPAR — Camp d'anglais accéléré (1 mois)",
+  "🇬🇧 CAPAR - Camp d'anglais accéléré (1 mois)",
   '🇨🇦 English Colony (Kids)',
   '🇺🇸🇫🇷 Traduction & Interprétation',
   'Club YEE (8 mois / année académique)',
@@ -145,17 +145,17 @@ function HomeFeedView({
               Apprends, pratique, progresse en anglais à Parakou.
             </h2>
             <p className="text-xs sm:text-sm text-slate-200 leading-relaxed">
-              Le club international d&apos;anglais de l&apos;Eagles Institute Training Center — 8 mois / une année académique de pratique, débats et échanges avec une communauté active d&apos;apprenants.
+              Le club international d&apos;anglais de l&apos;Eagles Institute Training Center - 8 mois / une année académique de pratique, débats et échanges avec une communauté active d&apos;apprenants.
             </p>
           </div>
 
           <div className="grid grid-cols-2 gap-3 sm:flex sm:gap-4 shrink-0">
             <div className="text-center bg-slate-950/60 border border-white/20 rounded-xl px-4 sm:px-5 py-2.5 sm:py-3 sm:min-w-[96px] backdrop-blur-sm">
-              <p className="text-xl sm:text-3xl font-black">{memberCount ?? '—'}</p>
+              <p className="text-xl sm:text-3xl font-black">{memberCount ?? '-'}</p>
               <p className="text-[10px] uppercase tracking-wider text-slate-300">Membres</p>
             </div>
             <div className="text-center bg-slate-950/60 border border-white/20 rounded-xl px-4 sm:px-5 py-2.5 sm:py-3 sm:min-w-[96px] backdrop-blur-sm">
-              <p className="text-xl sm:text-3xl font-black">{postCount ?? '—'}</p>
+              <p className="text-xl sm:text-3xl font-black">{postCount ?? '-'}</p>
               <p className="text-[10px] uppercase tracking-wider text-slate-300">Publications</p>
             </div>
           </div>

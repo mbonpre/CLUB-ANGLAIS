@@ -223,14 +223,14 @@ export default function ClubLevelCharts({
             <div className="text-xs bg-slate-50 border border-slate-200 rounded-lg px-3 py-1.5 text-slate-700">
               <span className="font-semibold">{activePoint.label}</span> · Repère moyen :{' '}
               <strong className="text-slate-900">{activePoint.levelLabel}</strong> ({activePoint.score}/6)
-              {activePoint.detail ? ` — ${activePoint.detail}` : ''}
+              {activePoint.detail ? ` - ${activePoint.detail}` : ''}
             </div>
           )}
         </div>
 
         {coords.length === 0 ? (
           <div className="py-8 text-center text-sm italic text-slate-400 bg-slate-50/70 rounded-lg border border-dashed border-slate-200">
-            Pas encore assez d&apos;historique de niveaux — la courbe s&apos;affichera dès les premières validations.
+            Pas encore assez d&apos;historique de niveaux - la courbe s&apos;affichera dès les premières validations.
           </div>
         ) : (
           <div className="w-full overflow-x-auto">

@@ -169,7 +169,7 @@ export default function Assessment() {
       <div className="bg-white rounded-lg shadow-sm border border-slate-200 p-4 sm:p-6 space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 p-4 rounded-lg bg-slate-50 border border-slate-200">
           <div>
-            <p className="text-xs font-semibold uppercase text-slate-500">Étape 1 — Test externe Nivelo</p>
+            <p className="text-xs font-semibold uppercase text-slate-500">Étape 1 - Test externe Nivelo</p>
             <p className="text-sm font-medium text-slate-800 mt-0.5">
               Ouvre Nivelo pour passer le test (1 fois tous les {cooldownDays} jours), puis fais une capture d'écran de ton résultat.
             </p>
@@ -217,14 +217,14 @@ export default function Assessment() {
             htmlFor="nivelo-screenshot-input"
             className="block text-xs font-semibold uppercase text-slate-600 mb-1.5"
           >
-            Étape 2 — Capture d'écran du résultat Nivelo (détection auto + suppression immédiate)
+            Étape 2 - Capture d'écran du résultat Nivelo (détection auto + suppression immédiate)
           </label>
           <div className="p-4 rounded-lg border border-dashed border-slate-300 bg-slate-50/60">
             <div className="flex items-center gap-2 text-xs text-slate-600 mb-2.5">
               <Upload size={14} className="text-slate-700 shrink-0" />
               <span>
                 {isLocked
-                  ? `Niveau verrouillé (${currentLevel}) pour ${cooldownDays} jours — prochain passage autorisé${formattedNextDate ? ` le ${formattedNextDate}` : ' après 30 jours'}.`
+                  ? `Niveau verrouillé (${currentLevel}) pour ${cooldownDays} jours - prochain passage autorisé${formattedNextDate ? ` le ${formattedNextDate}` : ' après 30 jours'}.`
                   : 'Sélectionne une image claire (PNG, JPG, WEBP) montrant ton résultat Nivelo.'}
               </span>
             </div>

@@ -196,7 +196,7 @@ function ExerciseCard({ exercise, onDone }) {
       <p className="text-sm text-slate-700 whitespace-pre-wrap">{exercise.instructions}</p>
 
       <p className={`text-xs flex items-center gap-1.5 ${isOpen ? 'text-slate-600' : 'text-red-600'}`}>
-        <Clock size={13} /> Date limite : {formatDateTime(exercise.deadline)} — {timeLeftLabel(exercise.deadline)}
+        <Clock size={13} /> Date limite : {formatDateTime(exercise.deadline)} - {timeLeftLabel(exercise.deadline)}
       </p>
 
       {isOpen ? (

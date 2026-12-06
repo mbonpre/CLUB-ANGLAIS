@@ -130,7 +130,7 @@ export default function AdminExercises({ currentUser }) {
 
   const copyMissing = async () => {
     const lines = detail.missing.map((m) => `- ${m.full_name}`).join('\n');
-    const text = `Exercice « ${detail.exercise.title} » — n'ont pas rendu :\n${lines}`;
+    const text = `Exercice « ${detail.exercise.title} » - n'ont pas rendu :\n${lines}`;
     try {
       await navigator.clipboard.writeText(text);
       setCopied(true);

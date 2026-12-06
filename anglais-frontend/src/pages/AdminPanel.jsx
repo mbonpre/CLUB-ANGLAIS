@@ -629,7 +629,7 @@ export default function AdminPanel() {
                   <div key={req.id} className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 p-3 border border-slate-200 rounded-lg">
                     <div className="min-w-0">
                       <p className="font-semibold text-sm text-slate-900 break-words">
-                        {req.full_name} — {req.email}
+                        {req.full_name} - {req.email}
                       </p>
                       {req.message && <p className="text-xs text-slate-500 italic mt-0.5 break-words">"{req.message}"</p>}
                     </div>
@@ -834,7 +834,7 @@ export default function AdminPanel() {
                                 {SECTIONS.map(s => <option key={s.value} value={s.value}>{s.label}</option>)}
                               </select>
                             ) : (
-                              SECTIONS.find(s => s.value === m.section)?.label || '—'
+                              SECTIONS.find(s => s.value === m.section)?.label || '-'
                             )}
                           </td>
                           <td className="py-2">
@@ -872,7 +872,7 @@ export default function AdminPanel() {
                           {currentUser?.is_super_admin && (
                             <td className="py-2">
                               {m.role === 'ADMIN' ? (
-                                <span className="text-[10px] text-slate-400">Déjà Admin ({SECTIONS.find(s => s.value === m.section)?.label || '—'})</span>
+                                <span className="text-[10px] text-slate-400">Déjà Admin ({SECTIONS.find(s => s.value === m.section)?.label || '-'})</span>
                               ) : (
                                 <div className="flex items-center gap-1">
                                   <select
@@ -1012,7 +1012,7 @@ export default function AdminPanel() {
                 <div className="text-xs bg-slate-50 border border-slate-200 rounded-lg px-3 py-1.5 text-slate-700">
                   <span className="font-semibold">{activePoint.label}</span> · Repère :{' '}
                   <strong className="text-slate-900">{activePoint.levelLabel}</strong> ({activePoint.score}/6)
-                  {activePoint.detail ? ` — ${activePoint.detail}` : ''}
+                  {activePoint.detail ? ` - ${activePoint.detail}` : ''}
                 </div>
               )}
             </div>
@@ -1021,7 +1021,7 @@ export default function AdminPanel() {
               <p className="text-sm text-slate-500">Chargement...</p>
             ) : curveCoords.length === 0 ? (
               <p className="text-sm text-slate-400 italic">
-                Pas encore assez de données — le suivi vient de commencer, les chiffres apparaîtront avec le temps.
+                Pas encore assez de données - le suivi vient de commencer, les chiffres apparaîtront avec le temps.
               </p>
             ) : (
               <div className="w-full overflow-x-auto">
