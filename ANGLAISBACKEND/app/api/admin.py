@@ -1,3 +1,6 @@
+import secrets
+from typing import Optional
+
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
@@ -7,7 +10,7 @@ from app.models.level_history import LevelHistory
 from app.models.section import Section
 from app.models.section_history import SectionHistory
 from app.models.user import User, UserRole
-from app.services.auth_utils import get_current_user
+from app.services.auth_utils import get_current_user, hash_password
 
 router = APIRouter(prefix="/admin", tags=["Administration"])
 
@@ -69,7 +72,6 @@ def update_member_level(
     has_history = db.query(LevelHistory.id).filter(LevelHistory.user_id == user.id).first() is not None
     user.english_level = normalized_level
 
-    # Trace l'historique lors d'un changement ou d'une première initialisation explicite
     if old_level != normalized_level or not has_history:
         db.add(
             LevelHistory(
@@ -160,6 +162,40 @@ def update_user_section(
         "message": f"{user.full_name} est maintenant dans la section {user.section.value}.",
         "user_id": user.id,
         "section": user.section.value,
+    }
+
+
+class PasswordResetRequest(BaseModel):
+    new_password: Optional[str] = None
+
+
+@router.patch("/users/{user_id}/reset-password")
+def reset_user_password(
+    user_id: int,
+    data: Optional[PasswordResetRequest] = None,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    _require_admin_or_cm(current_user)
+    user = _get_manageable_user(db, user_id, current_user)
+
+    raw_password = (data.new_password or "").strip() if data else ""
+    if not raw_password:
+        raw_password = secrets.token_urlsafe(8)
+
+    if len(raw_password) < 6:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Le mot de passe doit contenir au moins 6 caractères.",
+        )
+
+    user.hashed_password = hash_password(raw_password)
+    db.commit()
+
+    return {
+        "message": f"Mot de passe réinitialisé pour {user.full_name}.",
+        "user_id": user.id,
+        "temporary_password": raw_password,
     }
 
 
