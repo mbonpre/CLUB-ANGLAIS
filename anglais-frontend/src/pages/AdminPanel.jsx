@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo } from 'react';
-import { Crown, ClipboardList, Megaphone, Trash2, AlertTriangle, TrendingUp, BarChart3 } from 'lucide-react';
+import { Crown, ClipboardList, Megaphone, Trash2, AlertTriangle, TrendingUp, BarChart3, KeyRound } from 'lucide-react';
 import { API_BASE_URL } from '../config';
 import AdminExercises from './AdminExercises.jsx';
 
@@ -138,6 +138,8 @@ export default function AdminPanel() {
   const [editingLevelId, setEditingLevelId] = useState(null);
   const [banningId, setBanningId] = useState(null);
   const [deletingId, setDeletingId] = useState(null);
+  const [resettingPwdId, setResettingPwdId] = useState(null);
+  const [resetResult, setResetResult] = useState(null);
 
   const [manageRooms, setManageRooms] = useState([]);
   const [closingRoomId, setClosingRoomId] = useState(null);
@@ -296,6 +298,40 @@ export default function AdminPanel() {
       alert(err.message);
     } finally {
       setBanningId(null);
+    }
+  };
+
+  const handleResetPassword = async (member) => {
+    const customPwd = window.prompt(
+      `Nouveau mot de passe pour ${member.full_name} (6 caractères min.) - ou laisse vide pour en générer un automatiquement :`
+    );
+    if (customPwd === null) return;
+
+    const trimmedPwd = customPwd.trim();
+    if (trimmedPwd && trimmedPwd.length < 6) {
+      alert('Le mot de passe doit contenir au moins 6 caractères.');
+      return;
+    }
+
+    setResettingPwdId(member.id);
+    setResetResult(null);
+    try {
+      const res = await fetch(`${API_BASE_URL}/admin/users/${member.id}/reset-password`, {
+        method: 'PATCH',
+        headers: authHeaders(),
+        body: JSON.stringify(trimmedPwd ? { new_password: trimmedPwd } : {}),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || 'Erreur lors de la réinitialisation.');
+      setResetResult({
+        memberName: member.full_name,
+        email: member.email,
+        password: data.temporary_password,
+      });
+    } catch (err) {
+      alert(err.message);
+    } finally {
+      setResettingPwdId(null);
     }
   };
 
@@ -798,6 +834,24 @@ export default function AdminPanel() {
               className="w-full mb-3 p-2 border border-slate-200 rounded text-sm focus:outline-none focus:ring-2 focus:ring-red-500"
             />
 
+            {resetResult && (
+              <div className="mb-3 p-3 bg-emerald-50 border border-emerald-200 rounded-lg flex flex-wrap items-center justify-between gap-2 text-xs text-emerald-900">
+                <div>
+                  Mot de passe défini pour <strong>{resetResult.memberName}</strong> ({resetResult.email}) :{' '}
+                  <code className="bg-white px-2 py-0.5 rounded border border-emerald-300 font-bold select-all">
+                    {resetResult.password}
+                  </code>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setResetResult(null)}
+                  className="text-emerald-700 hover:underline font-semibold"
+                >
+                  Fermer
+                </button>
+              </div>
+            )}
+
             {loadingMembers ? (
               <p className="text-sm text-slate-500">Chargement...</p>
             ) : filteredMembers.length === 0 ? (
@@ -805,7 +859,7 @@ export default function AdminPanel() {
             ) : (
               <>
                 <div className="overflow-x-auto -mx-4 sm:mx-0 px-4 sm:px-0">
-                  <table className="w-full text-sm min-w-[720px] sm:min-w-0">
+                  <table className="w-full text-sm min-w-[780px] sm:min-w-0">
                     <thead>
                       <tr className="text-left text-xs uppercase text-slate-400 border-b border-slate-100">
                         <th className="pb-2">Nom</th>
@@ -814,6 +868,7 @@ export default function AdminPanel() {
                         <th className="pb-2">Section</th>
                         <th className="pb-2">Niveau</th>
                         <th className="pb-2">Statut</th>
+                        <th className="pb-2">Mot de passe</th>
                         <th className="pb-2">Supprimer</th>
                         {currentUser?.is_super_admin && <th className="pb-2">Admin</th>}
                       </tr>
@@ -857,6 +912,22 @@ export default function AdminPanel() {
                               }`}
                             >
                               {banningId === m.id ? '...' : (m.is_active === false ? 'Réactiver' : 'Bannir')}
+                            </button>
+                          </td>
+                          <td className="py-2">
+                            <button
+                              type="button"
+                              onClick={() => handleResetPassword(m)}
+                              disabled={resettingPwdId === m.id || (!currentUser?.is_super_admin && m.role === 'ADMIN')}
+                              title={
+                                !currentUser?.is_super_admin && m.role === 'ADMIN'
+                                  ? 'Réservé au Super Admin pour un compte Admin'
+                                  : 'Réinitialiser le mot de passe'
+                              }
+                              className="inline-flex items-center gap-1 text-xs font-bold px-2.5 py-1 rounded-full bg-amber-50 text-amber-700 border border-amber-200 hover:bg-amber-100 disabled:opacity-40 transition"
+                            >
+                              <KeyRound size={12} />
+                              {resettingPwdId === m.id ? '...' : 'Reset'}
                             </button>
                           </td>
                           <td className="py-2">
