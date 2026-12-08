@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Eye, EyeOff, Lock } from 'lucide-react';
+import { Eye, EyeOff } from 'lucide-react';
 import { API_BASE_URL } from '../config';
 
 const SAVED_EMAIL_KEY = 'yee_login_email';
@@ -28,6 +28,12 @@ export default function Login({ onLoginSuccess }) {
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState('');
 
+  // Mot de passe oublié
+  const [forgotEmail, setForgotEmail] = useState(() => localStorage.getItem(SAVED_EMAIL_KEY) || '');
+  const [confirmGenerate, setConfirmGenerate] = useState(false);
+  const [forgotSuccess, setForgotSuccess] = useState('');
+  const [forgotSubmitting, setForgotSubmitting] = useState(false);
+
   // Demande de compte
   const [reqFullName, setReqFullName] = useState('');
   const [reqEmail, setReqEmail] = useState('');
@@ -44,6 +50,11 @@ export default function Login({ onLoginSuccess }) {
   const switchMode = (nextMode) => {
     setError('');
     setReqSuccess('');
+    setForgotSuccess('');
+    setConfirmGenerate(false);
+    if (nextMode === 'forgot') {
+      setForgotEmail((prev) => prev || email);
+    }
     setMode(nextMode);
   };
 
@@ -80,6 +91,40 @@ export default function Login({ onLoginSuccess }) {
       else window.location.reload();
     } catch (err) {
       setError(err.message || 'Identifiants incorrects ou serveur indisponible.');
+    }
+  };
+
+  const handleForgotPassword = async (e) => {
+    e.preventDefault();
+    setError('');
+    setForgotSuccess('');
+
+    const cleanForgotEmail = forgotEmail.trim();
+    if (!cleanForgotEmail) {
+      setError('Veuillez renseigner votre adresse e-mail.');
+      return;
+    }
+    if (!confirmGenerate) {
+      setError('Veuillez confirmer que vous souhaitez générer et recevoir un nouveau mot de passe.');
+      return;
+    }
+
+    setForgotSubmitting(true);
+    try {
+      const res = await fetch(`${API_BASE_URL}/auth/forgot-password`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: cleanForgotEmail }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || 'Impossible de traiter la demande.');
+
+      setForgotSuccess(data.message);
+      setConfirmGenerate(false);
+    } catch (err) {
+      setError(err.message || 'Erreur serveur.');
+    } finally {
+      setForgotSubmitting(false);
     }
   };
 
@@ -143,7 +188,11 @@ export default function Login({ onLoginSuccess }) {
     <div className="flex justify-center items-center min-h-[80vh] px-4">
       <div className="bg-white p-5 sm:p-8 rounded-lg shadow-sm border border-slate-200 w-full max-w-md">
         <h2 className="text-lg sm:text-xl font-bold mb-6 text-center text-slate-900">
-          {mode === 'request' ? 'Demander un accès au club' : "Club d'Anglais - Connexion"}
+          {mode === 'request'
+            ? 'Demander un accès au club'
+            : mode === 'forgot'
+            ? 'Mot de passe oublié'
+            : "Club d'Anglais - Connexion"}
         </h2>
 
         {error && (
@@ -156,15 +205,49 @@ export default function Login({ onLoginSuccess }) {
         )}
 
         {mode === 'forgot' && (
-          <div className="space-y-4">
-            <div className="p-3 bg-blue-50 border border-blue-200 text-blue-800 text-sm rounded flex items-start gap-2">
-              <Lock size={16} className="shrink-0 mt-0.5" />
-              <span>
-                Pour des raisons de sécurité, la réinitialisation ne peut plus se faire seul en ligne.
-                Contacte un administrateur ou Community Manager du club - il pourra réinitialiser ton
-                mot de passe depuis son compte.
-              </span>
-            </div>
+          <form onSubmit={handleForgotPassword} className="space-y-4">
+            {forgotSuccess ? (
+              <div className="p-3 bg-green-50 border border-green-200 text-green-700 text-sm rounded">
+                {forgotSuccess}
+              </div>
+            ) : (
+              <>
+                <div>
+                  <label className="block text-sm font-medium text-slate-700 mb-1">
+                    Adresse e-mail du compte
+                  </label>
+                  <input
+                    type="email"
+                    value={forgotEmail}
+                    onChange={(e) => setForgotEmail(e.target.value)}
+                    onBlur={() => setForgotEmail((prev) => prev.trim())}
+                    placeholder="exemple@email.com"
+                    className="w-full p-2.5 border border-slate-200 rounded text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    required
+                  />
+                </div>
+                <label className="flex items-start gap-2 text-xs sm:text-sm text-slate-700 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={confirmGenerate}
+                    onChange={(e) => setConfirmGenerate(e.target.checked)}
+                    className="mt-1 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                    required
+                  />
+                  <span>
+                    Je confirme vouloir <strong>générer un nouveau mot de passe</strong> et le recevoir
+                    par e-mail (mon ancien mot de passe sera remplacé).
+                  </span>
+                </label>
+                <button
+                  type="submit"
+                  disabled={forgotSubmitting}
+                  className="w-full bg-blue-600 hover:bg-blue-700 text-white font-bold p-2.5 rounded text-sm transition disabled:opacity-50"
+                >
+                  {forgotSubmitting ? 'Envoi en cours...' : 'Générer et envoyer par e-mail'}
+                </button>
+              </>
+            )}
             <button
               type="button"
               onClick={() => switchMode('login')}
@@ -172,7 +255,7 @@ export default function Login({ onLoginSuccess }) {
             >
               Retour à la connexion
             </button>
-          </div>
+          </form>
         )}
 
         {mode === 'request' && !reqSuccess && (

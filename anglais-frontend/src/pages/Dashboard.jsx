@@ -322,6 +322,11 @@ export default function Dashboard({ isAuthenticated, onLoginSuccess, onLogout })
   const [nameInput, setNameInput] = useState('');
   const [savingName, setSavingName] = useState(false);
 
+  // Modification de l'e-mail du compte
+  const [editingEmail, setEditingEmail] = useState(false);
+  const [emailInput, setEmailInput] = useState('');
+  const [savingEmail, setSavingEmail] = useState(false);
+
   // Changement de mot de passe
   const [showPwdForm, setShowPwdForm] = useState(false);
   const [pwdForm, setPwdForm] = useState({ current: '', next: '', confirm: '' });
@@ -521,6 +526,41 @@ export default function Dashboard({ isAuthenticated, onLoginSuccess, onLogout })
       setBanner({ type: 'error', text: err?.message || 'Erreur lors de la modification du nom.' });
     } finally {
       setSavingName(false);
+    }
+  };
+
+  const startEditEmail = () => {
+    setEmailInput(currentUser?.email || '');
+    setEditingEmail(true);
+  };
+
+  const handleSaveEmail = async () => {
+    const cleaned = emailInput.trim().toLowerCase();
+    if (!cleaned) {
+      setBanner({ type: 'error', text: "L'adresse e-mail ne peut pas être vide." });
+      return;
+    }
+    setSavingEmail(true);
+    setBanner(null);
+    try {
+      const res = await fetch(`${API_BASE_URL}/users/me/email`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', ...authHeaders() },
+        body: JSON.stringify({ email: cleaned }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.detail || "Erreur lors de la modification de l'e-mail.");
+      setCurrentUser((prev) => {
+        const updated = { ...prev, email: data.email || cleaned };
+        localStorage.setItem('user', JSON.stringify(updated));
+        return updated;
+      });
+      setEditingEmail(false);
+      setBanner({ type: 'success', text: 'Adresse e-mail mise à jour.' });
+    } catch (err) {
+      setBanner({ type: 'error', text: err?.message || "Erreur lors de la modification de l'e-mail." });
+    } finally {
+      setSavingEmail(false);
     }
   };
 
@@ -905,6 +945,52 @@ export default function Dashboard({ isAuthenticated, onLoginSuccess, onLogout })
                   {currentUser?.english_level && ` · ${currentUser.english_level}`}
                   {currentUser?.active_section && ` · ${SECTIONS[currentUser.active_section] || currentUser.active_section}`}
                 </p>
+
+                {currentUser?.email && (
+                  <div className="mt-2">
+                    {editingEmail ? (
+                      <div className="flex items-center gap-1.5 justify-center">
+                        <input
+                          type="email"
+                          value={emailInput}
+                          onChange={(e) => setEmailInput(e.target.value)}
+                          className="text-xs border border-slate-300 rounded px-2.5 py-1 w-56 focus:outline-none focus:ring-2 focus:ring-red-500"
+                          autoFocus
+                        />
+                        <button
+                          type="button"
+                          onClick={handleSaveEmail}
+                          disabled={savingEmail}
+                          className="text-emerald-600 hover:text-emerald-700 disabled:opacity-50"
+                          aria-label="Enregistrer l'e-mail"
+                        >
+                          {savingEmail ? <Loader2 size={15} className="animate-spin" /> : <Check size={15} />}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setEditingEmail(false)}
+                          className="text-slate-400 hover:text-slate-600"
+                          aria-label="Annuler la modification de l'e-mail"
+                        >
+                          <X size={15} />
+                        </button>
+                      </div>
+                    ) : (
+                      <p className="text-xs text-slate-500 flex items-center justify-center gap-1.5">
+                        <Mail size={13} className="text-slate-400" />
+                        <span>{currentUser.email}</span>
+                        <button
+                          type="button"
+                          onClick={startEditEmail}
+                          className="text-slate-400 hover:text-red-600 transition"
+                          aria-label="Modifier mon adresse e-mail"
+                        >
+                          <Pencil size={13} />
+                        </button>
+                      </p>
+                    )}
+                  </div>
+                )}
               </div>
 
               <div className="mt-6 pt-5 border-t border-slate-100 space-y-2 text-sm">
