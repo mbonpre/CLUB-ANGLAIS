@@ -1,13 +1,15 @@
+import traceback
+
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.security import OAuth2PasswordBearer
+from jose import jwt
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
-from jose import jwt
 
 from app.database import get_db
 from app.models.user import User, UserRole
-from app.schemas.user import UserResponse, ProfileUpdate, ProfileImageUpdate
-from app.services.auth_utils import get_current_user, SECRET_KEY, ALGORITHM
+from app.schemas.user import ProfileImageUpdate, ProfileUpdate, UserResponse
+from app.services.auth_utils import ALGORITHM, SECRET_KEY, get_current_user
 from app.services.email_service import validate_deliverable_email
 
 router = APIRouter(prefix="/users", tags=["Gestion du Profil & Annuaire"])
@@ -45,7 +47,7 @@ def read_user_me(current_user: User = Depends(get_current_user)):
 def update_user_me(
     profile_data: ProfileUpdate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(get_current_user),
 ):
     if profile_data.full_name is not None:
         cleaned_name = profile_data.full_name.strip()
@@ -81,7 +83,9 @@ def update_my_email(
     if clean_email == current_user.email:
         return current_user
 
-    existing = db.query(User).filter(User.email == clean_email, User.id != current_user.id).first()
+    existing = (
+        db.query(User).filter(User.email == clean_email, User.id != current_user.id).first()
+    )
     if existing:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -98,7 +102,7 @@ def update_my_email(
 def update_profile_image(
     data: ProfileImageUpdate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(get_current_user),
 ):
     current_user.profile_image = data.profile_image
     db.commit()
@@ -117,26 +121,35 @@ def get_all_users(
     db: Session = Depends(get_db),
     viewer: User | None = Depends(get_optional_user),
 ):
-    is_staff = viewer is not None and viewer.role in [UserRole.ADMIN, UserRole.COMMUNITY_MANAGER]
-    query = db.query(User)
-    if not is_staff:
-        query = query.filter(User.is_active == True)  # noqa: E712
-    users = query.all()
+    try:
+        is_staff = viewer is not None and viewer.role in [
+            UserRole.ADMIN,
+            UserRole.COMMUNITY_MANAGER,
+        ]
+        query = db.query(User)
+        if not is_staff:
+            query = query.filter(User.is_active == True)  # noqa: E712
+        users = query.all()
 
-    result = []
-    for u in users:
-        item = {
-            "id": u.id,
-            "full_name": u.full_name,
-            "english_level": u.english_level,
-            "profile_image": u.profile_image,
-            "role": _enum_value(u.role),
-            "section": _enum_value(u.section) if u.section is not None else None,
-            "is_active": u.is_active,
-            "bio": u.bio,
-            "skills": u.skills,
-        }
-        if is_staff:
-            item["email"] = u.email
-        result.append(item)
-    return result
+        result = []
+        for u in users:
+            item = {
+                "id": u.id,
+                "full_name": u.full_name,
+                "english_level": u.english_level,
+                "profile_image": u.profile_image,
+                "role": _enum_value(u.role),
+                "section": _enum_value(u.section) if u.section is not None else None,
+                "is_active": u.is_active,
+                "bio": u.bio,
+                "skills": u.skills,
+            }
+            if is_staff:
+                item["email"] = u.email
+            result.append(item)
+        return result
+    except Exception as exc:
+        db.rollback()
+        print("GET /users/ ERROR:", repr(exc), flush=True)
+        traceback.print_exc()
+        raise
