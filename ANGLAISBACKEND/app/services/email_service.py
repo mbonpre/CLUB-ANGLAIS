@@ -1,10 +1,11 @@
 import logging
 import os
-import smtplib
-from email.message import EmailMessage
+import requests
 from email_validator import EmailNotValidError, validate_email
 
 logger = logging.getLogger(__name__)
+
+BREVO_API_URL = "https://api.brevo.com/v3/smtp/email"
 
 
 def validate_deliverable_email(raw_email: str) -> str:
@@ -18,12 +19,10 @@ def validate_deliverable_email(raw_email: str) -> str:
 
 
 def send_new_password_email(to_email: str, full_name: str, new_password: str) -> bool:
-    """Envoie le nouveau mot de passe généré par SMTP (STARTTLS ou SSL)."""
-    smtp_host = os.getenv("SMTP_HOST", "smtp.gmail.com").strip()
-    smtp_port = int(os.getenv("SMTP_PORT", "587").strip())
-    smtp_user = os.getenv("SMTP_USER", "").strip()
-    smtp_password = os.getenv("SMTP_PASSWORD", "").strip()
-    mail_from = os.getenv("MAIL_FROM", smtp_user or "no-reply@internationalyee.com").strip()
+    """Envoie le nouveau mot de passe généré via l'API HTTP Brevo."""
+    api_key = os.getenv("BREVO_API_KEY", "").strip()
+    sender_email = os.getenv("MAIL_FROM", os.getenv("SMTP_USER", "")).strip()
+    sender_name = os.getenv("MAIL_FROM_NAME", "Young Eagles of English").strip()
 
     subject = "Nouveau mot de passe - Young Eagles of English"
     body = (
@@ -35,30 +34,41 @@ def send_new_password_email(to_email: str, full_name: str, new_password: str) ->
         f"— Young Eagles of English"
     )
 
-    if not smtp_user or not smtp_password:
+    if not api_key or not sender_email:
         logger.warning(
-            "SMTP non configuré (SMTP_USER/SMTP_PASSWORD manquants). Mot de passe généré pour %s : %s",
+            "API mail non configurée (BREVO_API_KEY ou MAIL_FROM manquants). Mot de passe généré pour %s : %s",
             to_email,
             new_password,
         )
         return False
 
-    msg = EmailMessage()
-    msg["Subject"] = subject
-    msg["From"] = mail_from
-    msg["To"] = to_email
-    msg.set_content(body)
+    payload = {
+        "sender": {
+            "name": sender_name,
+            "email": sender_email,
+        },
+        "to": [
+            {
+                "email": to_email,
+                "name": full_name or to_email,
+            }
+        ],
+        "subject": subject,
+        "textContent": body,
+    }
 
-    if smtp_port == 465:
-        with smtplib.SMTP_SSL(smtp_host, smtp_port, timeout=15) as server:
-            server.login(smtp_user, smtp_password)
-            server.send_message(msg)
-    else:
-        with smtplib.SMTP(smtp_host, smtp_port, timeout=15) as server:
-            server.ehlo()
-            server.starttls()
-            server.ehlo()
-            server.login(smtp_user, smtp_password)
-            server.send_message(msg)
+    response = requests.post(
+        BREVO_API_URL,
+        json=payload,
+        headers={
+            "api-key": api_key,
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+        },
+        timeout=15,
+    )
+
+    if response.status_code not in (200, 201, 202):
+        raise RuntimeError(f"Erreur API Brevo ({response.status_code}) : {response.text}")
 
     return True
