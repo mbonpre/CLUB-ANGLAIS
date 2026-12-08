@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { Pencil, Trash2, Languages, Heart, Lock, X, ImagePlus, Plus } from 'lucide-react';
 import { API_BASE_URL } from '../config';
 
@@ -35,6 +35,18 @@ const isImageUrl = (url = '') => /\.(jpeg|jpg|gif|png|webp)(\?.*)?$/i.test(url);
 const isAudioUrl = (url = '') => /\.(mp3|wav|ogg|m4a)(\?.*)?$/i.test(url);
 const isVideoUrl = (url = '') => /\.(mp4|webm)(\?.*)?$/i.test(url);
 
+const optimizeMediaUrl = (url, width = 800) => {
+  if (!url || typeof url !== 'string') return url;
+  if (
+    url.includes('res.cloudinary.com') &&
+    url.includes('/upload/') &&
+    !/\/upload\/[^/]*f_auto/.test(url)
+  ) {
+    return url.replace('/upload/', `/upload/f_auto,q_auto,w_${width}/`);
+  }
+  return url;
+};
+
 // Récupère tous les médias d'une publication sans casser les anciens posts qui n'ont que image_url
 const extractPostMedia = (post) => {
   const rawList = Array.isArray(post.media_urls)
@@ -70,7 +82,7 @@ function CommentItem({ c, onLike }) {
           <p className="text-xs text-slate-700 break-words">{c.text}</p>
         </div>
         <div className="flex items-center gap-3 mt-0.5 ml-2 text-[10px] text-slate-400 font-semibold">
-          <button onClick={like} className={liked ? 'text-red-600' : 'hover:underline'}>
+          <button type="button" onClick={like} className={liked ? 'text-red-600' : 'hover:underline'}>
             J&apos;aime
           </button>
           <span>{timeAgo(c.created_at)}</span>
@@ -98,8 +110,10 @@ function FacebookMediaGrid({ urls, onOpenLightbox }) {
       className={`relative overflow-hidden bg-slate-100 border border-slate-200 cursor-pointer group ${extraClass}`}
     >
       <img
-        src={url}
+        src={optimizeMediaUrl(url, 800)}
         alt={`Média ${index + 1}`}
+        loading="lazy"
+        decoding="async"
         className="w-full h-full object-cover transition-transform duration-200 group-hover:scale-[1.02]"
       />
       {overlayExtraCount > 0 && (
@@ -148,12 +162,12 @@ function FacebookMediaGrid({ urls, onOpenLightbox }) {
       {others.map((url, idx) => (
         <div key={`other-${url}-${idx}`}>
           {isAudioUrl(url) && (
-            <audio controls className="w-full mt-1">
+            <audio controls preload="none" className="w-full mt-1">
               <source src={url} />
             </audio>
           )}
           {isVideoUrl(url) && (
-            <video controls className="rounded-lg max-h-72 w-full mt-1 border border-slate-200">
+            <video controls preload="metadata" className="rounded-lg max-h-72 w-full mt-1 border border-slate-200">
               <source src={url} />
             </video>
           )}
@@ -169,8 +183,8 @@ export default function Posts({ activeTab, isAuthenticated, onRequestLogin }) {
   const [title, setTitle] = useState('');
   const [content, setContent] = useState('');
   const [postType, setPostType] = useState(activeTab === 'official' ? 'official' : 'community');
-  const [mediaItems, setMediaItems] = useState([]); // [{ file, previewUrl, isImage }]
-  const [lightbox, setLightbox] = useState(null); // { images: string[], index: number }
+  const [mediaItems, setMediaItems] = useState([]);
+  const [lightbox, setLightbox] = useState(null);
   const [error, setError] = useState('');
   const [postsError, setPostsError] = useState('');
   const [loading, setLoading] = useState(true);
@@ -189,14 +203,18 @@ export default function Posts({ activeTab, isAuthenticated, onRequestLogin }) {
   const [savingEdit, setSavingEdit] = useState(false);
   const [deletingPostId, setDeletingPostId] = useState(null);
 
+  const lastAuthStateRef = useRef(isAuthenticated);
+
   const authHeaders = () => ({
     'Content-Type': 'application/json',
     Authorization: `Bearer ${localStorage.getItem('token')}`,
   });
 
+  const targetTab = activeTab === 'official' ? 'official' : 'community';
+
   useEffect(() => {
-    setPostType(activeTab === 'official' ? 'official' : 'community');
-  }, [activeTab]);
+    setPostType(targetTab);
+  }, [targetTab]);
 
   useEffect(() => {
     return () => {
@@ -240,41 +258,43 @@ export default function Posts({ activeTab, isAuthenticated, onRequestLogin }) {
   const fetchPosts = useCallback(async () => {
     setPostsError('');
     try {
-      const r = await fetch(`${API_BASE_URL}/posts/?post_type=${activeTab}`);
+      const r = await fetch(`${API_BASE_URL}/posts/?post_type=${targetTab}`);
       if (!r.ok) throw new Error(`Erreur serveur (${r.status})`);
       const d = await r.json();
       if (Array.isArray(d)) setPosts(d);
-    } catch (e) {
+    } catch {
       setPostsError('Impossible de charger les publications. Vérifie le serveur backend.');
     } finally {
       setLoading(false);
     }
-  }, [activeTab]);
+  }, [targetTab]);
 
   const fetchMyLikes = useCallback(async () => {
-    if (!isAuthenticated) {
+    const token = localStorage.getItem('token');
+    if (!isAuthenticated || !token) {
       setMyLikedIds(new Set());
       return;
     }
     try {
       const r = await fetch(`${API_BASE_URL}/posts/my-likes`, {
-        headers: { Authorization: `Bearer ${localStorage.getItem('token')}` },
+        headers: { Authorization: `Bearer ${token}` },
       });
       if (r.ok) setMyLikedIds(new Set(await r.json()));
-    } catch (e) {}
+    } catch {}
   }, [isAuthenticated]);
 
   const fetchCurrentUser = useCallback(async () => {
-    if (!isAuthenticated) {
+    const token = localStorage.getItem('token');
+    if (!isAuthenticated || !token) {
       setCurrentUser(null);
       return;
     }
     try {
       const r = await fetch(`${API_BASE_URL}/auth/me`, {
-        headers: { Authorization: `Bearer ${localStorage.getItem('token')}` },
+        headers: { Authorization: `Bearer ${token}` },
       });
       if (r.ok) setCurrentUser(await r.json());
-    } catch (e) {}
+    } catch {}
   }, [isAuthenticated]);
 
   useEffect(() => {
@@ -282,18 +302,19 @@ export default function Posts({ activeTab, isAuthenticated, onRequestLogin }) {
   }, [fetchPosts]);
 
   useEffect(() => {
+    if (lastAuthStateRef.current === isAuthenticated && !isAuthenticated) return;
+    lastAuthStateRef.current = isAuthenticated;
     fetchMyLikes();
     fetchCurrentUser();
-  }, [fetchMyLikes, fetchCurrentUser]);
+  }, [isAuthenticated, fetchMyLikes, fetchCurrentUser]);
 
   useEffect(() => {
     const onLevelUpdated = () => {
       fetchCurrentUser();
-      fetchPosts();
     };
     window.addEventListener('user-level-updated', onLevelUpdated);
     return () => window.removeEventListener('user-level-updated', onLevelUpdated);
-  }, [fetchCurrentUser, fetchPosts]);
+  }, [fetchCurrentUser]);
 
   const handleCreatePost = async (e) => {
     e.preventDefault();
@@ -338,8 +359,8 @@ export default function Posts({ activeTab, isAuthenticated, onRequestLogin }) {
       clearSelectedMedia();
       setIsFormOpen(false);
       fetchPosts();
-    } catch (e) {
-      setError(e.message);
+    } catch (err) {
+      setError(err.message);
     } finally {
       setCreatingPost(false);
     }
@@ -382,8 +403,8 @@ export default function Posts({ activeTab, isAuthenticated, onRequestLogin }) {
         return n;
       });
       cancelEditPost();
-    } catch (e) {
-      alert(e.message);
+    } catch (err) {
+      alert(err.message);
     } finally {
       setSavingEdit(false);
     }
@@ -400,8 +421,8 @@ export default function Posts({ activeTab, isAuthenticated, onRequestLogin }) {
       const d = await r.json();
       if (!r.ok) throw new Error(d.detail || 'Erreur lors de la suppression.');
       setPosts((p) => p.filter((x) => x.id !== post.id));
-    } catch (e) {
-      alert(e.message);
+    } catch (err) {
+      alert(err.message);
     } finally {
       setDeletingPostId(null);
     }
@@ -433,8 +454,8 @@ export default function Posts({ activeTab, isAuthenticated, onRequestLogin }) {
         ...prev,
         [postId]: { translatedText: d.translatedText, isTranslated: true },
       }));
-    } catch (e) {
-      alert(`Traduction indisponible (${e.message})`);
+    } catch (err) {
+      alert(`Traduction indisponible (${err.message})`);
     } finally {
       setTranslatingPostId(null);
     }
@@ -459,7 +480,7 @@ export default function Posts({ activeTab, isAuthenticated, onRequestLogin }) {
         d.liked ? n.add(postId) : n.delete(postId);
         return n;
       });
-    } catch (e) {} finally {
+    } catch {} finally {
       setLikingId(null);
     }
   };
@@ -486,8 +507,8 @@ export default function Posts({ activeTab, isAuthenticated, onRequestLogin }) {
       );
       setCommentInputs((prev) => ({ ...prev, [postId]: '' }));
       setExpandedComments((prev) => new Set(prev).add(postId));
-    } catch (e) {
-      alert(e.message);
+    } catch (err) {
+      alert(err.message);
     } finally {
       setSubmittingCommentId(null);
     }
@@ -500,8 +521,7 @@ export default function Posts({ activeTab, isAuthenticated, onRequestLogin }) {
     }).catch(() => {});
   };
 
-  const activeLightboxImage =
-    lightbox?.images?.[lightbox.index] || null;
+  const activeLightboxImage = lightbox?.images?.[lightbox.index] || null;
 
   return (
     <div className="space-y-6 sm:space-y-8">
@@ -562,7 +582,7 @@ export default function Posts({ activeTab, isAuthenticated, onRequestLogin }) {
                   <label className="flex items-center justify-between text-sm font-medium text-slate-700 mb-1.5">
                     <span className="flex items-center gap-1.5">
                       <ImagePlus size={16} className="text-red-600" />
-                      Photos / Médias 
+                      Photos / Médias
                     </span>
                     {mediaItems.length > 0 && (
                       <span className="text-xs text-slate-500">{mediaItems.length} sélectionné(s)</span>
@@ -635,6 +655,7 @@ export default function Posts({ activeTab, isAuthenticated, onRequestLogin }) {
             <Lock size={14} /> Connecte-toi pour publier.
           </p>
           <button
+            type="button"
             onClick={onRequestLogin}
             className="bg-red-600 hover:bg-red-700 text-white font-bold px-5 py-2 rounded text-sm"
           >
@@ -702,6 +723,7 @@ export default function Posts({ activeTab, isAuthenticated, onRequestLogin }) {
                     <div className="flex gap-1 shrink-0">
                       {isOwner && (
                         <button
+                          type="button"
                           onClick={() => startEditPost(post)}
                           className="text-xs bg-slate-100 hover:bg-slate-200 px-2 py-1 rounded"
                         >
@@ -710,6 +732,7 @@ export default function Posts({ activeTab, isAuthenticated, onRequestLogin }) {
                       )}
                       {canDelete && (
                         <button
+                          type="button"
                           onClick={() => handleDeletePost(post)}
                           disabled={deletingPostId === post.id}
                           className="text-xs bg-red-50 hover:bg-red-100 text-red-600 px-2 py-1 rounded disabled:opacity-50"
@@ -738,6 +761,7 @@ export default function Posts({ activeTab, isAuthenticated, onRequestLogin }) {
                     />
                     <div className="flex gap-2">
                       <button
+                        type="button"
                         onClick={() => handleUpdatePost(post)}
                         disabled={savingEdit}
                         className="bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold px-3 py-1.5 rounded transition disabled:opacity-50"
@@ -745,6 +769,7 @@ export default function Posts({ activeTab, isAuthenticated, onRequestLogin }) {
                         {savingEdit ? '...' : 'Enregistrer'}
                       </button>
                       <button
+                        type="button"
                         onClick={cancelEditPost}
                         className="text-xs text-slate-500 px-3 py-1.5"
                       >
@@ -770,6 +795,7 @@ export default function Posts({ activeTab, isAuthenticated, onRequestLogin }) {
 
                 <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-t border-slate-100 pt-2 mb-2 text-xs">
                   <button
+                    type="button"
                     onClick={() => handleTranslate(post.id, post.content)}
                     disabled={isTranslating}
                     className="text-red-600 font-semibold disabled:opacity-50 flex items-center gap-1"
@@ -789,6 +815,7 @@ export default function Posts({ activeTab, isAuthenticated, onRequestLogin }) {
                     )}
                     {comments.length > 0 && (
                       <button
+                        type="button"
                         onClick={() =>
                           setExpandedComments((p) => {
                             const n = new Set(p);
@@ -806,6 +833,7 @@ export default function Posts({ activeTab, isAuthenticated, onRequestLogin }) {
 
                 <div className="flex border-t border-b border-slate-100 py-1 mb-2">
                   <button
+                    type="button"
                     onClick={() => handleLike(post.id)}
                     disabled={likingId === post.id}
                     className={`flex-1 text-xs font-bold py-1.5 rounded hover:bg-slate-50 flex items-center justify-center gap-1.5 ${
@@ -819,6 +847,7 @@ export default function Posts({ activeTab, isAuthenticated, onRequestLogin }) {
 
                 {comments.length > 2 && !expanded && (
                   <button
+                    type="button"
                     onClick={() => setExpandedComments((p) => new Set(p).add(post.id))}
                     className="text-xs text-slate-400 hover:underline mb-2 block"
                   >
@@ -842,58 +871,46 @@ export default function Posts({ activeTab, isAuthenticated, onRequestLogin }) {
                       onChange={(e) =>
                         setCommentInputs((prev) => ({ ...prev, [post.id]: e.target.value }))
                       }
-                      className="flex-1 min-w-0 p-1.5 text-xs border border-slate-200 rounded-full bg-slate-50 focus:outline-none"
+                      className="flex-1 px-3 py-1.5 bg-slate-100 rounded-full text-xs focus:outline-none focus:ring-2 focus:ring-red-500"
                     />
                     <button
                       type="submit"
-                      disabled={submittingCommentId === post.id}
-                      className="shrink-0 text-red-600 text-xs font-bold px-2"
+                      disabled={submittingCommentId === post.id || !commentInputs[post.id]?.trim()}
+                      className="text-xs font-bold text-red-600 px-3 py-1.5 rounded-full hover:bg-red-50 disabled:opacity-40"
                     >
                       {submittingCommentId === post.id ? '...' : 'Envoyer'}
                     </button>
                   </form>
-                ) : (
-                  <button
-                    onClick={onRequestLogin}
-                    className="text-xs text-red-600 hover:underline flex items-center gap-1"
-                  >
-                    <Lock size={11} /> Connecte-toi pour commenter
-                  </button>
-                )}
+                ) : null}
               </div>
             );
           })
         )}
       </div>
 
-      {lightbox && activeLightboxImage && (
+      {activeLightboxImage && (
         <div
           onClick={() => setLightbox(null)}
-          className="fixed inset-0 z-50 bg-slate-950/85 flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-slate-950/90 flex items-center justify-center p-4"
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="relative max-w-4xl w-full bg-slate-900 rounded-xl p-3 sm:p-4 border border-slate-700"
+            className="relative max-w-4xl w-full max-h-[85vh] flex flex-col items-center"
           >
             <button
               type="button"
               onClick={() => setLightbox(null)}
-              aria-label="Fermer l'aperçu"
-              className="absolute top-3 right-3 z-10 w-8 h-8 rounded-full bg-slate-800 hover:bg-slate-700 text-white flex items-center justify-center"
+              className="self-end mb-2 text-white/80 hover:text-white bg-white/10 rounded-full p-2"
             >
-              <X size={16} />
+              <X size={20} />
             </button>
-
-            <div className="flex items-center justify-center max-h-[75vh] overflow-hidden rounded-lg">
-              <img
-                src={activeLightboxImage}
-                alt={`Aperçu ${lightbox.index + 1}`}
-                className="max-h-[75vh] w-auto object-contain"
-              />
-            </div>
-
+            <img
+              src={optimizeMediaUrl(activeLightboxImage, 1600)}
+              alt="Aperçu plein écran"
+              className="max-h-[75vh] w-auto object-contain rounded-lg"
+            />
             {lightbox.images.length > 1 && (
-              <div className="flex items-center justify-between mt-3 text-xs text-slate-300">
+              <div className="flex items-center gap-4 mt-3 text-white text-sm">
                 <button
                   type="button"
                   onClick={() =>
@@ -902,7 +919,7 @@ export default function Posts({ activeTab, isAuthenticated, onRequestLogin }) {
                       index: (prev.index - 1 + prev.images.length) % prev.images.length,
                     }))
                   }
-                  className="px-3 py-1.5 rounded bg-slate-800 hover:bg-slate-700 font-semibold"
+                  className="px-3 py-1 rounded bg-white/10 hover:bg-white/20"
                 >
                   Précédent
                 </button>
@@ -917,7 +934,7 @@ export default function Posts({ activeTab, isAuthenticated, onRequestLogin }) {
                       index: (prev.index + 1) % prev.images.length,
                     }))
                   }
-                  className="px-3 py-1.5 rounded bg-slate-800 hover:bg-slate-700 font-semibold"
+                  className="px-3 py-1 rounded bg-white/10 hover:bg-white/20"
                 >
                   Suivant
                 </button>
