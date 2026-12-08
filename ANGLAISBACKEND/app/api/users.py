@@ -1,5 +1,6 @@
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.security import OAuth2PasswordBearer
+from pydantic import BaseModel
 from sqlalchemy.orm import Session
 from jose import jwt
 
@@ -7,6 +8,7 @@ from app.database import get_db
 from app.models.user import User, UserRole
 from app.schemas.user import UserResponse, ProfileUpdate, ProfileImageUpdate
 from app.services.auth_utils import get_current_user, SECRET_KEY, ALGORITHM
+from app.services.email_service import validate_deliverable_email
 
 router = APIRouter(prefix="/users", tags=["Gestion du Profil & Annuaire"])
 
@@ -56,6 +58,37 @@ def update_user_me(
         current_user.bio = profile_data.bio
     if profile_data.skills is not None:
         current_user.skills = profile_data.skills
+    db.commit()
+    db.refresh(current_user)
+    return current_user
+
+
+class EmailUpdate(BaseModel):
+    email: str
+
+
+@router.patch("/me/email", response_model=UserResponse)
+def update_my_email(
+    data: EmailUpdate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    try:
+        clean_email = validate_deliverable_email(data.email)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+
+    if clean_email == current_user.email:
+        return current_user
+
+    existing = db.query(User).filter(User.email == clean_email, User.id != current_user.id).first()
+    if existing:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Cette adresse e-mail est déjà utilisée par un autre compte.",
+        )
+
+    current_user.email = clean_email
     db.commit()
     db.refresh(current_user)
     return current_user

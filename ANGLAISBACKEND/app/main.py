@@ -15,7 +15,8 @@ from app.models.user import User, UserRole
 from app.models.assessment_question import AssessmentQuestion
 from app.services.auth_utils import get_password_hash, get_current_user
 from app.models import user, post, message, project, account_request, level_history, room, level_assessment, assessment_question, push_subscription, exercise
-
+from dotenv import load_dotenv
+load_dotenv()
 app = FastAPI(
     title="Club d'Anglais API",
     description="API Backend de la plateforme communautaire et réseau",

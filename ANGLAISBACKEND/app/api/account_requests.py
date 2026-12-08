@@ -10,6 +10,7 @@ from app.models.user import User, UserRole
 from app.models.section import Section
 from app.schemas.account_request import AccountRequestCreate, AccountRequestResponse
 from app.services.auth_utils import get_current_user, hash_password
+from app.services.email_service import validate_deliverable_email
 
 router = APIRouter(prefix="/account-requests", tags=["Demandes de compte"])
 VALID_SECTIONS = {s.value for s in Section}
@@ -46,12 +47,17 @@ def create_account_request(
     if any(char.isdigit() for char in data.full_name):
         raise HTTPException(status_code=400, detail="Le nom ne doit pas contenir de chiffres.")
 
+    try:
+        clean_email = validate_deliverable_email(data.email)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+
     if len(data.password) < 6:
         raise HTTPException(status_code=400, detail="Le mot de passe doit contenir au moins 6 caractères.")
     if data.message and len(data.message) > 1000:
         raise HTTPException(status_code=400, detail="Le message est trop long (1000 caractères max).")
 
-    existing_user = db.query(User).filter(User.email == data.email).first()
+    existing_user = db.query(User).filter(User.email == clean_email).first()
     if existing_user:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -61,7 +67,7 @@ def create_account_request(
     existing_request = (
         db.query(AccountRequest)
         .filter(
-            AccountRequest.email == data.email,
+            AccountRequest.email == clean_email,
             AccountRequest.status == RequestStatus.PENDING
         )
         .first()
@@ -74,7 +80,7 @@ def create_account_request(
 
     new_request = AccountRequest(
         full_name=data.full_name,
-        email=data.email,
+        email=clean_email,
         hashed_password=hash_password(data.password),
         section=Section(data.section),
         message=data.message,

@@ -1,4 +1,5 @@
 from datetime import datetime
+import secrets
 from fastapi import APIRouter, Depends, HTTPException, status, Form
 from sqlalchemy.orm import Session
 from pydantic import BaseModel, EmailStr
@@ -9,6 +10,7 @@ from app.models.user import User, UserRole
 from app.services.auth_utils import (
     hash_password, verify_password, create_access_token, get_current_user
 )
+from app.services.email_service import send_new_password_email, validate_deliverable_email
 
 router = APIRouter(prefix="/auth", tags=["Authentification"])
 
@@ -30,10 +32,19 @@ class PasswordChangeRequest(BaseModel):
     new_password: str
 
 
+class ForgotPasswordRequest(BaseModel):
+    email: str
+
+
 class SuperAdminCreate(BaseModel):
     full_name: str
     email: EmailStr
     password: str
+
+
+def _generate_temp_password(length: int = 12) -> str:
+    alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789@#$%"
+    return "".join(secrets.choice(alphabet) for _ in range(length))
 
 
 def _can_reset_password(actor: User, target: User) -> bool:
@@ -46,6 +57,40 @@ def _can_reset_password(actor: User, target: User) -> bool:
     if actor.role == UserRole.COMMUNITY_MANAGER:
         return target.role == UserRole.MEMBER
     return False
+
+
+@router.post("/forgot-password")
+def forgot_password(data: ForgotPasswordRequest, db: Session = Depends(get_db)):
+    try:
+        normalized_email = validate_deliverable_email(data.email)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+
+    user = db.query(User).filter(User.email == normalized_email).first()
+    if user and user.is_active:
+        new_password = _generate_temp_password(12)
+        try:
+            send_new_password_email(
+                to_email=user.email,
+                full_name=user.full_name,
+                new_password=new_password,
+            )
+            user.hashed_password = hash_password(new_password)
+            db.commit()
+        except Exception as exc:
+            db.rollback()
+            print(f">>> ERREUR SMTP forgot_password : {type(exc).__name__}: {exc}")
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail="Erreur lors de l'envoi de l'e-mail. Réessaie plus tard.",
+            ) from exc
+
+    return {
+        "message": (
+            "Si cette adresse e-mail correspond à un compte actif, un nouveau mot de passe "
+            "vient d'être envoyé par e-mail."
+        )
+    }
 
 
 @router.post("/reset-password")
@@ -77,10 +122,14 @@ def change_password(data: PasswordChangeRequest, db: Session = Depends(get_db), 
 def register(user_data: UserRegister, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
     if current_user.role not in [UserRole.ADMIN, UserRole.COMMUNITY_MANAGER]:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Seuls les Admins et Community Managers peuvent créer un compte membre.")
-    if db.query(User).filter(User.email == user_data.email).first():
+    try:
+        clean_email = validate_deliverable_email(user_data.email)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+    if db.query(User).filter(User.email == clean_email).first():
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Un utilisateur avec cet email existe déjà.")
     new_user = User(
-        full_name=user_data.full_name, email=user_data.email,
+        full_name=user_data.full_name, email=clean_email,
         hashed_password=hash_password(user_data.password),
         role=UserRole.MEMBER, english_level=user_data.english_level, is_active=True
     )
@@ -95,7 +144,8 @@ def login(
     section: str = Form(...),
     db: Session = Depends(get_db),
 ):
-    user = db.query(User).filter(User.email == username).first()
+    clean_username = username.strip().lower()
+    user = db.query(User).filter(User.email == clean_username).first()
     if not user or not verify_password(password, user.hashed_password):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Email ou mot de passe incorrect")
     if not user.is_active:
@@ -182,12 +232,17 @@ def create_super_admin(
     if not current_user.is_super_admin:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Seul un Super Admin peut créer un autre Super Admin.")
 
-    if db.query(User).filter(User.email == data.email).first():
+    try:
+        clean_email = validate_deliverable_email(data.email)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+
+    if db.query(User).filter(User.email == clean_email).first():
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Un compte existe déjà avec cet email.")
 
     new_admin = User(
         full_name=data.full_name,
-        email=data.email,
+        email=clean_email,
         hashed_password=hash_password(data.password),
         role=UserRole.ADMIN,
         is_super_admin=True,

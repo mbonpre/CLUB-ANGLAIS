@@ -1,6 +1,3 @@
-import secrets
-from typing import Optional
-
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
@@ -10,7 +7,8 @@ from app.models.level_history import LevelHistory
 from app.models.section import Section
 from app.models.section_history import SectionHistory
 from app.models.user import User, UserRole
-from app.services.auth_utils import get_current_user, hash_password
+from app.services.auth_utils import get_current_user
+from app.services.email_service import validate_deliverable_email
 
 router = APIRouter(prefix="/admin", tags=["Administration"])
 
@@ -90,6 +88,42 @@ def update_member_level(
     }
 
 
+class UserEmailUpdate(BaseModel):
+    email: str
+
+
+@router.patch("/users/{user_id}/email")
+def update_user_email(
+    user_id: int,
+    data: UserEmailUpdate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    _require_admin_or_cm(current_user)
+    user = _get_manageable_user(db, user_id, current_user)
+
+    try:
+        clean_email = validate_deliverable_email(data.email)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+
+    existing = db.query(User).filter(User.email == clean_email, User.id != user.id).first()
+    if existing:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Cette adresse e-mail est déjà utilisée par un autre compte.",
+        )
+
+    user.email = clean_email
+    db.commit()
+    db.refresh(user)
+    return {
+        "message": f"E-mail de {user.full_name} mis à jour.",
+        "user_id": user.id,
+        "email": user.email,
+    }
+
+
 @router.patch("/users/{user_id}/toggle-active")
 def toggle_member_active(
     user_id: int,
@@ -162,40 +196,6 @@ def update_user_section(
         "message": f"{user.full_name} est maintenant dans la section {user.section.value}.",
         "user_id": user.id,
         "section": user.section.value,
-    }
-
-
-class PasswordResetRequest(BaseModel):
-    new_password: Optional[str] = None
-
-
-@router.patch("/users/{user_id}/reset-password")
-def reset_user_password(
-    user_id: int,
-    data: Optional[PasswordResetRequest] = None,
-    db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
-):
-    _require_admin_or_cm(current_user)
-    user = _get_manageable_user(db, user_id, current_user)
-
-    raw_password = (data.new_password or "").strip() if data else ""
-    if not raw_password:
-        raw_password = secrets.token_urlsafe(8)
-
-    if len(raw_password) < 6:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Le mot de passe doit contenir au moins 6 caractères.",
-        )
-
-    user.hashed_password = hash_password(raw_password)
-    db.commit()
-
-    return {
-        "message": f"Mot de passe réinitialisé pour {user.full_name}.",
-        "user_id": user.id,
-        "temporary_password": raw_password,
     }
 
 
