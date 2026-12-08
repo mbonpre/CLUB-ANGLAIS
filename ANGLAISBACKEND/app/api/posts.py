@@ -1,3 +1,4 @@
+import traceback
 from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel
@@ -56,10 +57,16 @@ def get_posts(
     post_type: Optional[PostType] = Query(None, description="Filtrer par 'official' ou 'community'"),
     db: Session = Depends(get_db),
 ):
-    query = db.query(Post)
-    if post_type:
-        query = query.filter(Post.post_type == post_type)
-    return query.order_by(Post.created_at.desc()).all()
+    try:
+        query = db.query(Post)
+        if post_type:
+            query = query.filter(Post.post_type == post_type)
+        return query.order_by(Post.created_at.desc()).all()
+    except Exception as exc:
+        db.rollback()
+        print("GET /posts/ ERROR:", repr(exc), flush=True)
+        traceback.print_exc()
+        raise
 
 
 # --- Likes ---
