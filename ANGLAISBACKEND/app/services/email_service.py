@@ -18,7 +18,7 @@ def validate_deliverable_email(raw_email: str) -> str:
 
 
 def send_new_password_email(to_email: str, full_name: str, new_password: str) -> bool:
-    """Envoie le nouveau mot de passe généré par SMTP."""
+    """Envoie le nouveau mot de passe généré par SMTP (STARTTLS ou SSL)."""
     smtp_host = os.getenv("SMTP_HOST", "smtp.gmail.com").strip()
     smtp_port = int(os.getenv("SMTP_PORT", "587").strip())
     smtp_user = os.getenv("SMTP_USER", "").strip()
@@ -49,9 +49,16 @@ def send_new_password_email(to_email: str, full_name: str, new_password: str) ->
     msg["To"] = to_email
     msg.set_content(body)
 
-    with smtplib.SMTP(smtp_host, smtp_port, timeout=15) as server:
-        server.starttls()
-        server.login(smtp_user, smtp_password)
-        server.send_message(msg)
+    if smtp_port == 465:
+        with smtplib.SMTP_SSL(smtp_host, smtp_port, timeout=15) as server:
+            server.login(smtp_user, smtp_password)
+            server.send_message(msg)
+    else:
+        with smtplib.SMTP(smtp_host, smtp_port, timeout=15) as server:
+            server.ehlo()
+            server.starttls()
+            server.ehlo()
+            server.login(smtp_user, smtp_password)
+            server.send_message(msg)
 
     return True
