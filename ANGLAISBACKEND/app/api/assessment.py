@@ -1,19 +1,13 @@
 import json
 import os
 import re
-import tempfile
 from datetime import datetime, timedelta
 from typing import List, Optional
 
+import httpx
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
-from PIL import Image, ImageOps
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
-
-try:
-    import pytesseract
-except ImportError:  # Permet de démarrer l'API même si pytesseract n'est pas encore installé
-    pytesseract = None
 
 from app.database import get_db
 from app.models.assessment_question import AssessmentQuestion
@@ -37,6 +31,9 @@ router = APIRouter(prefix="/assessment", tags=["Évaluation de niveau"])
 LEVEL_ORDER = ["A1", "A2", "B1", "B2", "C1", "C2"]
 DEFAULT_TEST_URL = "https://getnivelo.com"
 RETAKE_COOLDOWN_DAYS = 30
+
+OCR_SPACE_API_KEY = os.getenv("OCR_SPACE_API_KEY", "helloworld")
+OCR_SPACE_URL = "https://api.ocr.space/parse/image"
 
 # Normalise les résultats hybrides (ex: "A2-B1" -> "A2" selon "Most likely: A2")
 LEVEL_ALIASES = {
@@ -110,20 +107,6 @@ def _normalize_level(raw_value: str) -> str:
     raise HTTPException(status_code=400, detail="Niveau invalide (A1 à C2).")
 
 
-
-
-
-def _get_lock_status(db: Session, user_id: int, cooldown_days: int = RETAKE_COOLDOWN_DAYS) -> dict:
-    """Calcule si le niveau est verrouillé pour la période mensuelle (30 jours)."""
-    last_record = _get_last_level_record(db, user_id)
-    if not last_record:
-        return {
-            "is_locked": False,
-            "last_recorded_at": None,
-            "next_allowed_at": None,
-            "cooldown_days": cooldown_days,
-        }
-
 def _get_last_level_record(db: Session, user_id: int) -> Optional[LevelHistory]:
     """Récupère le dernier enregistrement d'historique de niveau de l'utilisateur."""
     return (
@@ -164,7 +147,7 @@ def _get_lock_status(db: Session, user_id: int, cooldown_days: int = RETAKE_COOL
         "next_allowed_at": next_allowed_at.isoformat(),
         "cooldown_days": cooldown_days,
     }
-        
+
 
 def _has_recorded_level(db: Session, user_id: int) -> bool:
     """Indique si l'utilisateur est actuellement dans sa période de verrouillage mensuel."""
@@ -177,12 +160,12 @@ def _enforce_monthly_retake_rule(db: Session, user: User):
     if is_privileged:
         return
 
-    status = _get_lock_status(db, user.id, RETAKE_COOLDOWN_DAYS)
-    if status["is_locked"]:
+    lock_status = _get_lock_status(db, user.id, RETAKE_COOLDOWN_DAYS)
+    if lock_status["is_locked"]:
         next_date_str = ""
-        if status["next_allowed_at"]:
+        if lock_status["next_allowed_at"]:
             try:
-                dt = datetime.fromisoformat(status["next_allowed_at"])
+                dt = datetime.fromisoformat(lock_status["next_allowed_at"])
                 next_date_str = f" à partir du {dt.strftime('%d/%m/%Y à %H:%M')}"
             except ValueError:
                 next_date_str = ""
@@ -217,19 +200,36 @@ def _apply_user_level(db: Session, user: User, new_level: str, force_record: boo
     return changed
 
 
-def _extract_text_from_image_file(file_path: str) -> str:
-    """Extrait le texte d'une capture d'écran via Tesseract OCR."""
-    if pytesseract is None:
-        raise HTTPException(
-            status_code=500,
-            detail="Le moteur OCR (pytesseract / tesseract-ocr) n'est pas installé sur le serveur.",
-        )
-    with Image.open(file_path) as img:
-        gray = ImageOps.grayscale(img)
-        w, h = gray.size
-        if max(w, h) < 1600:
-            gray = gray.resize((w * 2, h * 2))
-        return pytesseract.image_to_string(gray, config="--psm 6")
+async def _extract_text_from_image_bytes(image_bytes: bytes, filename: str, content_type: str) -> str:
+    """Extrait le texte d'une capture d'écran via l'API externe OCR.space."""
+    api_key = os.getenv("OCR_SPACE_API_KEY", OCR_SPACE_API_KEY).strip() or "helloworld"
+    try:
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            response = await client.post(
+                OCR_SPACE_URL,
+                data={
+                    "apikey": api_key,
+                    "language": "eng",
+                    "isOverlayRequired": "false",
+                },
+                files={
+                    "file": (filename or "screenshot.png", image_bytes, content_type or "image/png"),
+                },
+            )
+    except httpx.HTTPError as exc:
+        raise HTTPException(status_code=502, detail="Impossible de contacter le service OCR externe.") from exc
+
+    if response.status_code != 200:
+        raise HTTPException(status_code=502, detail="Erreur HTTP retournée par le service OCR externe.")
+
+    payload = response.json()
+    if payload.get("IsErroredOnProcessing"):
+        errors = payload.get("ErrorMessage") or ["Erreur lors de l'analyse OCR."]
+        msg = ", ".join(errors) if isinstance(errors, list) else str(errors)
+        raise HTTPException(status_code=422, detail=f"OCR : {msg}")
+
+    parsed_results = payload.get("ParsedResults") or []
+    return "\n".join(item.get("ParsedText", "").strip() for item in parsed_results).strip()
 
 
 def _level_update_payload(
@@ -307,24 +307,22 @@ async def upload_nivelo_screenshot(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    """Lit une capture d'écran Nivelo, met à jour et verrouille le niveau (30j), puis supprime l'image."""
+    """Analyse une capture d'écran Nivelo via OCR externe, met à jour le niveau et ne stocke pas l'image."""
     _enforce_monthly_retake_rule(db, current_user)
 
     if not file.content_type or not file.content_type.startswith("image/"):
         raise HTTPException(status_code=400, detail="Veuillez envoyer une image valide (PNG, JPG, WEBP).")
 
-    suffix = os.path.splitext(file.filename or "")[1].lower()
-    if suffix not in {".png", ".jpg", ".jpeg", ".webp"}:
-        suffix = ".png"
-
-    tmp_path = None
     try:
-        with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
-            tmp_path = tmp.name
-            content = await file.read()
-            tmp.write(content)
+        content = await file.read()
+        if not content:
+            raise HTTPException(status_code=400, detail="L'image envoyée est vide.")
 
-        extracted_text = _extract_text_from_image_file(tmp_path)
+        extracted_text = await _extract_text_from_image_bytes(
+            image_bytes=content,
+            filename=file.filename or "screenshot.png",
+            content_type=file.content_type,
+        )
         detected_level = _normalize_level(extracted_text)
 
         changed = _apply_user_level(db, current_user, detected_level, force_record=True)
@@ -332,18 +330,12 @@ async def upload_nivelo_screenshot(
         db.refresh(current_user)
 
         msg = (
-            f"Capture lue, niveau mis à jour et verrouillé pour {RETAKE_COOLDOWN_DAYS} jours. La capture a été supprimée."
+            f"Capture lue, niveau mis à jour et verrouillé pour {RETAKE_COOLDOWN_DAYS} jours."
             if changed
-            else f"Capture lue, niveau confirmé et verrouillé pour {RETAKE_COOLDOWN_DAYS} jours. La capture a été supprimée."
+            else f"Capture lue, niveau confirmé et verrouillé pour {RETAKE_COOLDOWN_DAYS} jours."
         )
         return _level_update_payload(db, current_user, changed, msg, detected_level=detected_level)
     finally:
-        # Suppression systématique de la capture après lecture
-        if tmp_path and os.path.exists(tmp_path):
-            try:
-                os.remove(tmp_path)
-            except OSError:
-                pass
         await file.close()
 
 
