@@ -134,6 +134,7 @@ export default function AdminPanel() {
   const [showAllMembers, setShowAllMembers] = useState(false);
   const [currentUser, setCurrentUser] = useState(null);
   const [promotingId, setPromotingId] = useState(null);
+  const [demotingId, setDemotingId] = useState(null);
   const [loadingMembers, setLoadingMembers] = useState(true);
   const [editingLevelId, setEditingLevelId] = useState(null);
   const [banningId, setBanningId] = useState(null);
@@ -393,6 +394,25 @@ export default function AdminPanel() {
       alert(err.message);
     } finally {
       setPromotingId(null);
+    }
+  };
+
+  const handleDemoteToMember = async (member) => {
+    if (!window.confirm(`Repasser ${member.full_name} au statut de simple membre (MEMBER) ?`)) return;
+    setDemotingId(member.id);
+    try {
+      const res = await fetch(`${API_BASE_URL}/users/${member.id}/role`, {
+        method: 'PATCH',
+        headers: authHeaders(),
+        body: JSON.stringify({ role: 'MEMBER' }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || 'Erreur lors du changement de rôle.');
+      setMembers(prev => prev.map(m => m.id === member.id ? { ...m, role: data.role || 'MEMBER' } : m));
+    } catch (err) {
+      alert(err.message);
+    } finally {
+      setDemotingId(null);
     }
   };
 
@@ -872,7 +892,21 @@ export default function AdminPanel() {
                           {currentUser?.is_super_admin && (
                             <td className="py-2">
                               {m.role === 'ADMIN' ? (
-                                <span className="text-[10px] text-slate-400">Déjà Admin ({SECTIONS.find(s => s.value === m.section)?.label || '-'})</span>
+                                <div className="flex flex-col gap-1">
+                                  <span className="text-[10px] text-slate-400">
+                                    Déjà Admin ({SECTIONS.find(s => s.value === m.section)?.label || '-'})
+                                  </span>
+                                  {m.id !== currentUser?.id && (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleDemoteToMember(m)}
+                                      disabled={demotingId === m.id}
+                                      className="text-xs font-bold bg-amber-100 hover:bg-amber-200 text-amber-800 px-2.5 py-1 rounded transition disabled:opacity-50 w-fit"
+                                    >
+                                      {demotingId === m.id ? '...' : 'Repasser membre'}
+                                    </button>
+                                  )}
+                                </div>
                               ) : (
                                 <div className="flex items-center gap-1">
                                   <select

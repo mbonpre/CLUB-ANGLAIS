@@ -153,3 +153,57 @@ def get_all_users(
         print("GET /users/ ERROR:", repr(exc), flush=True)
         traceback.print_exc()
         raise
+class RoleUpdate(BaseModel):
+    role: str
+
+
+def _require_admin(current_user: User = Depends(get_current_user)) -> User:
+    if current_user.role != UserRole.ADMIN and not getattr(current_user, "is_super_admin", False):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Action réservée aux administrateurs.",
+        )
+    return current_user
+
+
+@router.patch("/{user_id}/role")
+def update_user_role(
+    user_id: int,
+    data: RoleUpdate,
+    db: Session = Depends(get_db),
+    admin_user: User = Depends(_require_admin),
+):
+    normalized = data.role.strip().upper()
+    allowed_roles = {r.value.upper(): r for r in UserRole}
+
+    if normalized not in allowed_roles:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Rôle invalide. Rôles disponibles : {', '.join(allowed_roles.keys())}",
+        )
+
+    new_role = allowed_roles[normalized]
+
+    if admin_user.id == user_id and new_role != UserRole.ADMIN:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Tu ne peux pas retirer ton propre rôle d'administrateur.",
+        )
+
+    target_user = db.query(User).filter(User.id == user_id).first()
+    if not target_user:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Utilisateur introuvable.",
+        )
+
+    target_user.role = new_role
+    db.commit()
+    db.refresh(target_user)
+
+    return {
+        "id": target_user.id,
+        "full_name": target_user.full_name,
+        "email": target_user.email,
+        "role": _enum_value(target_user.role),
+    }
